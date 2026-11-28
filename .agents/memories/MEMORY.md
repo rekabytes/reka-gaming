@@ -775,3 +775,14 @@ get a token from our own API), then handle 1..N files per link.
   schedule, adds our own rows, and serves the merged result.
 - `crates/db` stays as the stub for that schema. The old `crates/api` and its
   sqlx code are in `~/.Trash/reka-removed-2026-11-29/` if a reference helps.
+
+## Repository and app icon (2026-11-29)
+
+- The project is a git repo now. Remote: git@github.com:rekabytes/reka-gaming.git,
+  branch `main`. First commit eb4e876.
+- The app icon is drawn by `scripts/make-icon.py` (standard library only), in the
+  pixel style of the RekaBytes RO3 brand (`../rekabytes-brand`). To change it, edit
+  the script, write `crates/desktop/icons/source.png`, then run
+  `cargo tauri icon icons/source.png -o icons` in `crates/desktop`, and delete the
+  `android/`, `ios/`, `Square*Logo.png` and `StoreLogo.png` it adds. Reka ships for
+  desktop only.
