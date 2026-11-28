@@ -2,6 +2,7 @@
 
 pub mod catalog;
 pub mod compat;
+pub mod defender;
 pub mod detail;
 pub mod diskspace;
 pub mod download;

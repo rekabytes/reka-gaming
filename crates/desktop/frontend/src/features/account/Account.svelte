@@ -53,6 +53,31 @@
       .catch(() => (freeBytes = null));
   });
 
+  // Windows Defender exclusion for the library folder. Windows hides the
+  // exclusion list from normal processes, so Reka remembers which folder it
+  // excluded rather than asking Windows.
+  const EXCLUDED_KEY = "reka.excludedFolder";
+  let excludedFolder = $state(localStorage.getItem(EXCLUDED_KEY) ?? "");
+  let excluding = $state(false);
+  let exclusionError = $state(null);
+  let excluded = $derived(Boolean(libraryFolder) && excludedFolder === libraryFolder);
+
+  async function setExclusion(exclude) {
+    const folder = exclude ? libraryFolder : excludedFolder;
+    exclusionError = null;
+    excluding = true;
+    try {
+      await invoke("set_folder_exclusion", { folder, exclude });
+      excludedFolder = exclude ? folder : "";
+      if (excludedFolder) localStorage.setItem(EXCLUDED_KEY, excludedFolder);
+      else localStorage.removeItem(EXCLUDED_KEY);
+    } catch (thrown) {
+      exclusionError = report(toAppError(thrown), "account-exclusion");
+    } finally {
+      excluding = false;
+    }
+  }
+
   let freeText = $derived.by(() => {
     if (typeof freeBytes !== "number") return "";
     const gib = freeBytes / 1024 ** 3;
@@ -85,6 +110,43 @@
       </div>
       {#if error}<ErrorNote {error} />{/if}
     </Card>
+
+    {#if platform?.os === "windows"}
+      <Card>
+        <div class="row">
+          <span class="row-ico" aria-hidden="true"><Icon name="folder" size={18} /></span>
+          <div class="row-body">
+            <h2>Antivirus exclusion</h2>
+            {#if excluded}
+              <StatusLine tone="good">Windows Security skips the library folder.</StatusLine>
+            {:else}
+              <p class="value">
+                Windows Security sometimes flags game files by mistake and deletes them during a
+                download. Excluding the library folder stops that.
+              </p>
+            {/if}
+            {#if excludedFolder && !excluded}
+              <p class="dim">The exclusion is still on {excludedFolder}, your previous folder.</p>
+            {/if}
+            <p class="dim">Windows asks for administrator approval each time.</p>
+          </div>
+          {#if excluded}
+            <Button variant="ghost" disabled={excluding} onclick={() => setExclusion(false)}>
+              {excluding ? "Waiting…" : "Remove"}
+            </Button>
+          {:else if excludedFolder}
+            <Button variant="ghost" disabled={excluding} onclick={() => setExclusion(false)}>
+              {excluding ? "Waiting…" : "Remove old"}
+            </Button>
+          {:else}
+            <Button variant="ghost" disabled={excluding || !libraryFolder} onclick={() => setExclusion(true)}>
+              {excluding ? "Waiting…" : "Exclude"}
+            </Button>
+          {/if}
+        </div>
+        {#if exclusionError}<ErrorNote error={exclusionError} />{/if}
+      </Card>
+    {/if}
 
     <Card>
       <div class="row">

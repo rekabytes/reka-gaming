@@ -272,6 +272,14 @@ fn cancel_download(id: String) -> Result<bool, Error> {
     Ok(download::cancel(&id))
 }
 
+/// Add or remove the library folder as a Windows Defender exclusion.
+///
+/// `async` because it waits on the UAC prompt.
+#[tauri::command]
+async fn set_folder_exclusion(folder: String, exclude: bool) -> Result<(), Error> {
+    reka_backend::defender::set_exclusion(&folder, exclude)
+}
+
 /// Install one runtime by key, for a retry after a failure.
 #[tauri::command]
 async fn install_one(key: String) -> Result<Outcome, Error> {
@@ -306,6 +314,7 @@ pub fn run() {
             dependency_report,
             install_dependencies,
             install_one,
+            set_folder_exclusion,
             compat_status,
             catalog_page,
             catalog_search,
