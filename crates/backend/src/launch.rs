@@ -448,6 +448,8 @@ mod tests {
         assert!(args.iter().any(|a| a == "steam://open"), "{args:?}");
     }
 
+    // Windows launches the .exe directly, so this only means something on macOS.
+    #[cfg(target_os = "macos")]
     #[test]
     fn macos_play_without_an_engine_names_the_install_command() {
         // On a Mac with Wine installed this test would launch a game; guard

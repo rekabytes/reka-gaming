@@ -408,7 +408,13 @@ mod tests {
 
     #[test]
     fn check_folder_rejects_a_missing_drive() {
-        let err = check_folder("/definitely-not-a-real-drive-9x8y7z/Games").unwrap_err();
+        // An absolute path on each OS; a leading slash is not absolute on Windows.
+        let missing = if cfg!(windows) {
+            r"Q:\definitely-not-a-real-drive-9x8y7z\Games"
+        } else {
+            "/definitely-not-a-real-drive-9x8y7z/Games"
+        };
+        let err = check_folder(missing).unwrap_err();
         assert_eq!(err.code, Code::Io);
         assert!(!err.action.is_empty());
     }
