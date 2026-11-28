@@ -237,7 +237,7 @@ skill before touching download code.
   read it instead of guessing.
 - 2026-11-25. `tauri::generate_context!` needs `src-tauri/icons/icon.png` to exist or
   the proc macro panics, even for a plain `cargo check`. An empty `bundle.icon`
-  array does not avoid it. `scripts/gen-placeholder-icon.py` writes one with no
+  array does not avoid it. `scripts/make-icon.py` draws the real icon with no
   third-party image library.
 - 2026-11-25. The Cargo profile key is `codegen-units`, not `codegenunits`. The bad
   spelling is a warning, not an error, so it passes silently.
