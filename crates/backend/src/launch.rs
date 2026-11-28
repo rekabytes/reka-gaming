@@ -212,12 +212,12 @@ pub fn play(game_dir: &Path, title: &str) -> Result<PlayReport> {
             .map_err(|e| {
                 Error::new(Code::Io, "Windows could not start the game.").with_detail(e.to_string())
             })?;
-        return Ok(PlayReport {
+        Ok(PlayReport {
             exe: exe.display().to_string(),
             online_fix: fix,
             steam_running: steam_running(),
             launched: true,
-        });
+        })
     }
     #[cfg(not(windows))]
     {
