@@ -786,3 +786,25 @@ get a token from our own API), then handle 1..N files per link.
   `cargo tauri icon icons/source.png -o icons` in `crates/desktop`, and delete the
   `android/`, `ios/`, `Square*Logo.png` and `StoreLogo.png` it adds. Reka ships for
   desktop only.
+
+## Release flow, Windows CI fixes, Defender exclusion (2026-11-29)
+
+- release.yml now follows Hibiscus' release-desktop.yml: semver tag that matches
+  tauri.conf.json and Cargo.toml, commit on main, one job per OS with fixed file
+  names and SHA-256 receipts, actions/attest provenance, SHA256SUMS, and a draft
+  release you publish by hand. Action SHAs are copied from Hibiscus. The updater
+  signing was left out because Reka has no updater.
+- The first CI run on GitHub showed the Windows build never compiled:
+  `compat::is_executable` used `std::os::unix`, and `install::run_elevated`
+  returned an `i32` exit code as `u32`. Newer clippy also flagged `sort_by` with a
+  lowercase key. A local `cargo check --target x86_64-pc-windows-msvc` cannot
+  catch this because `ring` and `unrar_sys` need the Windows SDK headers. Only the
+  windows-latest CI job compiles the Windows code.
+- `defender.rs` adds or removes the library folder as a Windows Defender exclusion,
+  ported from Ascendara's `folder-exclusion` handler (commit 7379ebe). It checks
+  `Get-MpComputerStatus`, runs Add/Remove-MpPreference elevated, and confirms the
+  change by having the elevated process write the exclusion list to a temp file.
+  Windows hides that list from non-admin processes. A declined UAC prompt exits 1223
+  and maps to `Code::Cancelled`. The user opts in from Account (Windows only). The
+  frontend remembers the excluded folder in localStorage `reka.excludedFolder`.
+  It has not been run on Windows.

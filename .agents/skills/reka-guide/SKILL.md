@@ -75,18 +75,35 @@ error path working):
 
 ## Releases
 
-Bump "version" in crates/desktop/tauri.conf.json (and the workspace version in
-Cargo.toml), then push a matching tag. release.yml stops if the tag and
-tauri.conf.json disagree. It creates the GitHub release, builds the desktop app
-on macos-latest (universal-apple-darwin, .dmg) and windows-latest (.exe and
-.msi), and uploads the installers. A manual run builds without releasing and
-keeps the installers as workflow artifacts.
+Modelled on Hibiscus' release-desktop.yml. To release:
 
-It uses the built-in GITHUB_TOKEN; no secrets to configure. The installers are
-not code-signed, so the release notes explain the Gatekeeper and SmartScreen
-warnings.
+1. Bump "version" in crates/desktop/tauri.conf.json and the workspace version in
+   Cargo.toml, then run cargo check so Cargo.lock follows.
+2. Commit on main and wait for ci to pass.
+3. Tag and push:
 
-    git tag v0.1.0 && git push origin v0.1.0
+       git tag v0.1.1 && git push origin v0.1.1
+
+4. When the run finishes, open the draft release on GitHub, check the files, and
+   publish it.
+
+release.yml stops before building when the tag is not vX.Y.Z, when it does not
+match both versions, or when the commit is not on main. Each OS builds in its own
+job: macos-15 makes the universal .dmg, and windows-latest makes the setup .exe
+and the .msi. Each job writes its files under fixed names
+(reka-gaming-<target>...) with a SHA-256 receipt. The provenance job checks the
+receipts, signs the files with actions/attest, and writes SHA256SUMS. The publish
+job creates a draft release with a download table, or adds files to an existing
+draft. It refuses a release that is already published.
+
+A manual run builds whatever branch it starts from, keeps the files as run
+artifacts for 5 days, and publishes nothing. It uses the built-in GITHUB_TOKEN;
+there are no secrets. The installers are not code-signed, and the release notes
+explain the Gatekeeper and SmartScreen warnings. Rust (1.99.1) and the Tauri CLI
+(2.12.6) are pinned in the workflow's env.
+
+Not ported from Hibiscus: the updater signing and latest.json. Reka has no
+updater plugin and no signing key yet.
 
 To build the same bundle locally (macOS): cd crates/desktop && cargo tauri build.
 Output: target/release/bundle/macos/Reka Gaming.app and bundle/dmg/*.dmg.

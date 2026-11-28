@@ -145,6 +145,27 @@ extracted. If extraction fails, the parts stay on disk.
 A successful extract writes the library sidecar through
 `installed::record_download`, so the game appears in the Library tab.
 
+## Antivirus on Windows
+
+Windows Security sometimes flags a game file by mistake and deletes or locks
+it during a download or an extraction. In Account, on Windows, the user can add
+the library folder as a Windows Defender exclusion. Reka never turns Defender
+off. The code is `crates/backend/src/defender.rs`, ported from Ascendara's
+`folder-exclusion` handler:
+
+1. It checks that Defender is the antivirus doing the scanning. If another
+   antivirus is in charge, it tells the user to add the exclusion there.
+2. It runs `Add-MpPreference -ExclusionPath` in an elevated PowerShell, which
+   raises one UAC prompt.
+3. The elevated process writes the exclusion list to a temp file, because
+   Windows hides that list from normal processes. Reka reads the file to
+   confirm the folder is on the list. Tamper Protection or a company policy can
+   block the change, and the error says so.
+
+Downloads go to `{library}/Downloads`, so one exclusion on the library folder
+covers both the downloads and the installed games. Nobody has run this on
+Windows yet.
+
 ## Retry
 
 The Retry button calls `download_game` again. That call resolves every link
