@@ -1,13 +1,21 @@
-# Builds the desktop app for macOS and Windows and attaches the installers to
-# the GitHub release for the tag.
+# Builds the desktop app for macOS and Windows on a version tag and puts the
+# installers in a draft GitHub release. Modelled on Hibiscus'
+# release-desktop.yml.
 #
-#   git tag v0.1.0 && git push origin v0.1.0
+#   git tag v0.1.1 && git push origin v0.1.1
 #
-# The tag must match "version" in crates/desktop/tauri.conf.json, or the run
-# stops before building.
+# The tag must be plain semver (vX.Y.Z), match "version" in
+# crates/desktop/tauri.conf.json and Cargo.toml, and point at a commit that is
+# on main. Anything else stops the run before it builds.
 #
-# A manual run (workflow_dispatch) builds both installers and keeps them as
-# workflow artifacts only. It creates no release.
+# The release is created as a draft. Check the files, then publish it on
+# GitHub. The workflow never adds files to a release that is already published.
+#
+# A manual run (workflow_dispatch) builds the branch it starts from and keeps
+# the installers as run artifacts for 5 days. It publishes nothing.
+#
+# Only the provenance job can sign, and only the publish job can write to the
+# repository. Neither runs repository code.
 #
 # The builds are not code-signed. macOS Gatekeeper and Windows SmartScreen
 # warn on first launch; the release notes say how to open the app anyway.
@@ -16,132 +24,271 @@ name: release
 
 on:
   push:
-    tags: ["v*"]
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
   CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: 1.99.1
+  TAURI_CLI_VERSION: 2.12.6
 
 jobs:
-  prepare:
-    name: check version and create the release
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      source_commit: ${{ steps.authorize.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Read the app version
-        id: version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Authorize the release source
+        id: authorize
+        shell: bash
+        env:
+          SOURCE_REF: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          version=$(jq -r .version crates/desktop/tauri.conf.json)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match tauri.conf.json version $version. Bump the version or retag."
-            exit 1
+          [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          if [ -n "$RELEASE_TAG" ]; then
+            [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+              echo "::error::$RELEASE_TAG is not a vX.Y.Z tag."; exit 1; }
+            app=$(jq -r .version crates/desktop/tauri.conf.json)
+            crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+            if [ "$RELEASE_TAG" != "v$app" ] || [ "$RELEASE_TAG" != "v$crate" ]; then
+              echo "::error::$RELEASE_TAG does not match tauri.conf.json ($app) and Cargo.toml ($crate). Bump both, or retag."
+              exit 1
+            fi
           fi
-      - name: Create the release
-        if: github.ref_type == 'tag'
+          commit=$(gh api "repos/$GH_REPO/commits/$SOURCE_REF" --jq .sha)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          # Release files only come from main. A manual build may use any branch.
+          if [ -n "$RELEASE_TAG" ]; then
+            state=$(gh api "repos/$GH_REPO/compare/main...$commit" --jq .status)
+            case "$state" in
+              identical|behind) ;;
+              *) echo "::error::$RELEASE_TAG points at a commit that is not on main."; exit 1 ;;
+            esac
+          fi
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: verify
+    runs-on: macos-15
+    timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.receipt.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the authorized commit
+        shell: bash
+        env:
+          AUTHORIZED_COMMIT: ${{ needs.verify.outputs.source_commit }}
+        run: test "$(git rev-parse HEAD)" = "$AUTHORIZED_COMMIT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
+      - name: Build the app
+        run: |
+          (cd crates/desktop/frontend && npm ci)
+          # beforeBuildCommand in tauri.conf.json builds the frontend.
+          cd crates/desktop
+          cargo tauri build --ci --target universal-apple-darwin --bundles dmg
+      - name: Name the file and record its digest
+        id: receipt
+        shell: bash
+        run: |
+          shopt -s nullglob
+          built=(target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          test "${#built[@]}" -eq 1
+          mkdir -p dist
+          cp "${built[0]}" dist/reka-gaming-universal-apple-darwin.dmg
+          (cd dist && shasum -a 256 reka-gaming-* > receipt-macos)
+          printf 'sha256=%s\n' "$(shasum -a 256 dist/receipt-macos | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reka-universal-apple-darwin
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 5
+
+  windows:
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.receipt.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the authorized commit
+        shell: bash
+        env:
+          AUTHORIZED_COMMIT: ${{ needs.verify.outputs.source_commit }}
+        run: test "$(git rev-parse HEAD)" = "$AUTHORIZED_COMMIT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install the Tauri CLI
+        shell: bash
+        run: cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
+      - name: Build the app
+        shell: bash
+        run: |
+          (cd crates/desktop/frontend && npm ci)
+          cd crates/desktop
+          cargo tauri build --ci --bundles nsis,msi
+      - name: Name the files and record their digests
+        id: receipt
+        shell: bash
+        run: |
+          shopt -s nullglob
+          setup=(target/release/bundle/nsis/*-setup.exe)
+          msi=(target/release/bundle/msi/*.msi)
+          test "${#setup[@]}" -eq 1 && test "${#msi[@]}" -eq 1
+          mkdir -p dist
+          cp "${setup[0]}" dist/reka-gaming-x86_64-pc-windows-msvc-setup.exe
+          cp "${msi[0]}" dist/reka-gaming-x86_64-pc-windows-msvc.msi
+          (cd dist && sha256sum reka-gaming-* > receipt-windows)
+          printf 'sha256=%s\n' "$(sha256sum dist/receipt-windows | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reka-x86_64-pc-windows-msvc
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 5
+
+  provenance:
+    if: github.event_name == 'push'
+    needs: [verify, macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: reka-*
+          path: dist
+          merge-multiple: true
+      - name: Verify build receipts
+        shell: bash
+        env:
+          MACOS_SHA: ${{ needs.macos.outputs.sha256 }}
+          WINDOWS_SHA: ${{ needs.windows.outputs.sha256 }}
+        run: |
+          shopt -s nullglob dotglob
+          files=(dist/*)
+          # 3 installers and the 2 build receipts.
+          test "${#files[@]}" -eq 5
+          [[ "$MACOS_SHA" =~ ^[0-9a-f]{64}$ && "$WINDOWS_SHA" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          for file in "${files[@]}"; do
+            test -f "$file" && test ! -L "$file" || exit 1
+          done
+          # Each receipt is the one its build recorded, and lists exactly that build's files.
+          printf '%s  %s\n' "$MACOS_SHA" dist/receipt-macos "$WINDOWS_SHA" dist/receipt-windows | sha256sum -c
+          test "$(wc -l < dist/receipt-macos)" -eq 1 && test "$(wc -l < dist/receipt-windows)" -eq 2
+          (cd dist && sha256sum -c receipt-macos && sha256sum -c receipt-windows)
+          rm dist/receipt-*
+      - name: Sign the installers
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/reka-gaming-*
+          predicate-type: https://slsa.dev/provenance/v1
+          predicate: '{"buildDefinition":{"buildType":"https://actions.github.io/buildtypes/workflow/v1","externalParameters":{"workflow":{"ref":"${{ github.ref }}","repository":"${{ github.server_url }}/${{ github.repository }}","path":".github/workflows/release.yml"}},"internalParameters":{"github":{"event_name":"${{ github.event_name }}","repository_id":"${{ github.repository_id }}","repository_owner_id":"${{ github.repository_owner_id }}","runner_environment":"github-hosted"}},"resolvedDependencies":[{"uri":"git+${{ github.server_url }}/${{ github.repository }}@${{ github.ref }}","digest":{"gitCommit":"${{ needs.verify.outputs.source_commit }}"}}]},"runDetails":{"builder":{"id":"${{ github.server_url }}/${{ github.workflow_ref }}"},"metadata":{"invocationId":"${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}"}}}'
+      - name: Write checksums and signature
+        shell: bash
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          (cd dist && sha256sum reka-gaming-* > SHA256SUMS)
+          cp "$BUNDLE_PATH" dist/reka-gaming-provenance.sigstore.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist/reka-gaming-universal-apple-darwin.dmg
+            dist/reka-gaming-x86_64-pc-windows-msvc-setup.exe
+            dist/reka-gaming-x86_64-pc-windows-msvc.msi
+            dist/SHA256SUMS
+            dist/reka-gaming-provenance.sigstore.json
+          if-no-files-found: error
+          retention-days: 5
+
+  publish:
+    if: github.event_name == 'push'
+    needs: provenance
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Put the files in a draft release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists."
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+          shopt -s nullglob dotglob
+          files=(dist/*)
+          test "${#files[@]}" -eq 5
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            # Never add files to a release that is already published.
+            draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)
+            test "$draft" = true || { echo "::error::$RELEASE_TAG is already published; no files were added."; exit 1; }
+            gh release upload "$RELEASE_TAG" dist/* --clobber
             exit 0
           fi
-          cat > notes.md <<'EOF'
-          ## Reka Gaming desktop
+          # A download guide above GitHub's generated notes. Written outside
+          # dist/, so it is never uploaded as a file.
+          notes=$(mktemp)
+          base="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG"
+          cat > "$notes" <<NOTES
+          ## Download
 
-          | System | File |
-          | --- | --- |
-          | macOS, Apple Silicon and Intel | `.dmg` |
-          | Windows 10 or 11, 64-bit | `-setup.exe` or `.msi` |
+          | | |
+          |---|---|
+          | **Mac** (Apple Silicon and Intel) | [reka-gaming-universal-apple-darwin.dmg]($base/reka-gaming-universal-apple-darwin.dmg) |
+          | **Windows** (10 and 11, x64) | [reka-gaming-x86_64-pc-windows-msvc-setup.exe]($base/reka-gaming-x86_64-pc-windows-msvc-setup.exe) |
+          | **Windows** (10 and 11, x64, MSI) | [reka-gaming-x86_64-pc-windows-msvc.msi]($base/reka-gaming-x86_64-pc-windows-msvc.msi) |
 
           These builds are not code-signed yet.
 
-          On macOS, open the `.dmg` and drag Reka Gaming to Applications. If
-          macOS says the app is damaged or cannot be opened, run this once in
-          Terminal, then open the app again:
+          On macOS, open the \`.dmg\` and drag Reka Gaming to Applications. If macOS says the app is damaged or cannot be opened, run this once in Terminal, then open the app again:
 
-          ```sh
+          \`\`\`sh
           xattr -dr com.apple.quarantine "/Applications/Reka Gaming.app"
-          ```
+          \`\`\`
 
-          On Windows, if SmartScreen stops the installer, click "More info",
-          then "Run anyway".
-          EOF
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Reka Gaming $GITHUB_REF_NAME" \
-            --notes-file notes.md
+          On Windows, if SmartScreen stops the installer, click "More info", then "Run anyway".
 
-  build:
-    name: build (${{ matrix.name }})
-    needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: macOS universal
-            os: macos-latest
-            target: universal-apple-darwin
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-            bundles: dmg
-          - name: Windows x64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-            rust-targets: x86_64-pc-windows-msvc
-            bundles: nsis,msi
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.rust-targets }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-${{ matrix.target }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: crates/desktop/frontend/package-lock.json
-      - name: Install frontend dependencies
-        working-directory: crates/desktop/frontend
-        run: npm ci
-      # rust-cache keeps ~/.cargo/bin, so this is fast after the first run.
-      - name: Install the Tauri CLI
-        shell: bash
-        run: |
-          if ! cargo tauri --version 2>/dev/null | grep -q '^tauri-cli 2\.'; then
-            cargo install tauri-cli --version '^2' --locked
-          fi
-      # beforeBuildCommand in tauri.conf.json builds the frontend.
-      - name: Build
-        working-directory: crates/desktop
-        run: cargo tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
-      - name: Collect installers
-        id: collect
-        shell: bash
-        run: |
-          bundle="target/${{ matrix.target }}/release/bundle"
-          mkdir -p out
-          find "$bundle" -maxdepth 2 -type f \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.msi' \) -exec cp {} out/ \;
-          ls -l out
-          if [[ -z "$(ls -A out)" ]]; then
-            echo "::error::No installer found under $bundle."
-            exit 1
-          fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: reka-gaming-${{ needs.prepare.outputs.version }}-${{ matrix.target }}
-          path: out/*
-          if-no-files-found: error
-      - name: Attach to the release
-        if: github.ref_type == 'tag'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --clobber
+          \`SHA256SUMS\` holds the checksums, and \`reka-gaming-provenance.sigstore.json\` is the signed build provenance. Check a file with \`gh attestation verify FILE --repo $GH_REPO\`.
+
+          NOTES
+          gh release create "$RELEASE_TAG" dist/* --draft --verify-tag --notes-file "$notes" --generate-notes --title "Reka Gaming $RELEASE_TAG"
