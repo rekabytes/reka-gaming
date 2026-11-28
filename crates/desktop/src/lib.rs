@@ -1,0 +1,330 @@
+//! The command surface the Svelte frontend calls. Logic lives in the crates.
+
+mod provider_window;
+
+use reka_backend::catalog::Catalog;
+use reka_backend::download::{self, Progress, Receipt};
+use reka_backend::install::Outcome;
+use reka_backend::setup::{Dependency, Location};
+use reka_backend::{runtimes, AppStatus, Error, Platform};
+
+#[tauri::command]
+fn app_status() -> Result<AppStatus, Error> {
+    Ok(reka_backend::status())
+}
+
+#[tauri::command]
+fn platform_info() -> Result<Platform, Error> {
+    Ok(reka_backend::platform())
+}
+
+/// Real folders on this machine, for the library picker.
+#[tauri::command]
+fn suggested_locations() -> Result<Vec<Location>, Error> {
+    let list = reka_backend::setup::suggested_locations();
+    if list.is_empty() {
+        // Never hand the UI an empty picker with no explanation.
+        return Err(Error::new(
+            reka_backend::Code::Io,
+            "Reka could not find a drive to offer.",
+        ));
+    }
+    Ok(list)
+}
+
+/// Validate a typed or picked path without creating anything.
+#[tauri::command]
+fn check_folder(path: String) -> Result<Location, Error> {
+    reka_backend::setup::check_folder(&path)
+}
+
+/// Which required runtimes are present on this machine.
+#[tauri::command]
+fn dependency_report() -> Result<Vec<Dependency>, Error> {
+    Ok(reka_backend::setup::dependencies())
+}
+
+/// Install everything the user agreed to.
+///
+/// `async` so Tauri runs it on the blocking pool: downloading and waiting on an
+/// elevated installer takes minutes and must not freeze the window.
+#[tauri::command]
+async fn install_dependencies() -> Result<Vec<Outcome>, Error> {
+    if cfg!(windows) {
+        Ok(reka_backend::install::install_all())
+    } else {
+        // Order matters: Rosetta translates the code Wine needs to run.
+        let mut out = Vec::new();
+        if reka_backend::compat::apple_silicon() {
+            out.push(reka_backend::install::install_rosetta());
+        }
+        out.push(reka_backend::install::install_wine());
+        Ok(out)
+    }
+}
+
+/// What this Mac needs to run a Windows game, and whether it can yet.
+#[tauri::command]
+fn compat_status() -> Result<reka_backend::compat::Compat, Error> {
+    Ok(reka_backend::compat::status())
+}
+
+/// One page of the catalog, most popular first.
+#[tauri::command]
+async fn catalog_page(offset: usize, limit: usize) -> Result<Catalog, Error> {
+    reka_backend::catalog::page(offset, limit)
+}
+
+/// Title and category search across the whole index.
+#[tauri::command]
+async fn catalog_search(
+    query: String,
+    offset: Option<usize>,
+    limit: usize,
+) -> Result<Catalog, Error> {
+    reka_backend::catalog::search(&query, offset.unwrap_or(0), limit)
+}
+
+/// A category row for the homepage.
+#[tauri::command]
+async fn catalog_category(category: String, limit: usize) -> Result<Catalog, Error> {
+    reka_backend::catalog::by_category(&category, limit)
+}
+
+/// Art for a Steam app: "header" (card), "hero" (wide backdrop) or "logo"
+/// (transparent overlay). Keyed on appId so a card can never show another
+/// game's artwork.
+#[tauri::command]
+async fn catalog_cover(
+    app_id: u64,
+    title: Option<String>,
+    kind: Option<String>,
+) -> Result<Option<String>, Error> {
+    use reka_backend::catalog::Art;
+    let art = match kind.as_deref() {
+        Some("hero") => Art::Hero,
+        Some("logo") => Art::Logo,
+        Some("header") | None => Art::Header,
+        Some(other) => {
+            return Err(Error::new(
+                reka_backend::Code::InvalidInput,
+                format!("Unknown art kind {other}."),
+            ))
+        }
+    };
+    // No appId in the index: ask the official Steam store search once per
+    // title (disk-cached, exact match only) before giving up on art.
+    let resolved = if app_id == 0 {
+        match title.as_deref().map(str::trim) {
+            Some(t) if !t.is_empty() => reka_backend::steam::resolve_title(t)?.unwrap_or(0),
+            _ => 0,
+        }
+    } else {
+        app_id
+    };
+    reka_backend::catalog::cover(resolved, art)
+}
+
+/// Drop the cached index so the next read refetches it.
+#[tauri::command]
+async fn catalog_refresh() -> Result<(), Error> {
+    reka_backend::catalog::refresh()
+}
+
+/// One game's detail page. Ratings and the verified badge are optional inside.
+#[tauri::command]
+async fn game_detail(id: String) -> Result<reka_backend::detail::Detail, Error> {
+    reka_backend::detail::detail(&id)
+}
+
+/// Download a game. A BuzzHeavier share link is resolved to a fresh file URL
+/// here; if its bot check blocks the plain request, a hidden webview gets it.
+#[tauri::command]
+async fn download_game(
+    app: tauri::AppHandle,
+    id: String,
+    folder: String,
+    progress: tauri::ipc::Channel<Progress>,
+) -> Result<Receipt, Error> {
+    let cancel = download::register(&id);
+    let key = id.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let stop = cancel.clone();
+        let out = download::download(
+            &id,
+            &folder,
+            cancel,
+            |update| {
+                let _ = progress.send(update);
+            },
+            |page| provider_window::file_url(&app, page, &stop),
+        );
+        download::unregister(&id);
+        out
+    })
+    .await
+    .map_err(|error| {
+        Error::new(reka_backend::Code::Internal, "The download worker stopped.")
+            .with_detail(error.to_string())
+    })?;
+    download::unregister(&key);
+    result
+}
+
+/// Scan an installed game folder for an OnlineFix and its exe.
+#[tauri::command]
+async fn scan_game(folder: String) -> Result<Option<reka_backend::onlinefix::OnlineFix>, Error> {
+    reka_backend::onlinefix::scan(std::path::Path::new(&folder))
+}
+
+/// Scan library roots for installed games (sidecar or exe heuristic).
+#[tauri::command]
+async fn scan_library(
+    roots: Vec<String>,
+) -> Result<Vec<reka_backend::installed::Installed>, Error> {
+    let mut out = Vec::new();
+    for r in roots {
+        let found = reka_backend::installed::scan_root(std::path::Path::new(&r))?;
+        for g in found {
+            if !out
+                .iter()
+                .any(|x: &reka_backend::installed::Installed| x.folder == g.folder)
+            {
+                out.push(g);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Add one existing game folder to the library (writes its sidecar).
+#[tauri::command]
+async fn import_folder(
+    folder: String,
+    title: Option<String>,
+) -> Result<reka_backend::installed::Installed, Error> {
+    reka_backend::installed::add_folder(
+        std::path::Path::new(&folder),
+        title.as_deref().unwrap_or(""),
+    )
+}
+
+/// Ask Steam (not Reka) to launch one of its own games. The URI is
+/// re-validated against the rungameid shape here, at the command boundary,
+/// regardless of what reached the frontend.
+#[tauri::command]
+fn play_steam_uri(uri: String) -> Result<bool, Error> {
+    reka_backend::launch::play_steam(&uri)?;
+    Ok(true)
+}
+
+/// Fully-installed Steam games on this machine, launchable via steam://.
+#[tauri::command]
+async fn import_steam() -> Result<Vec<reka_backend::steam_import::SteamGame>, Error> {
+    reka_backend::steam_import::scan()
+}
+
+/// The macOS Windows-engine status: is Wine installed, which version, and
+/// the exact install command when it is missing.
+#[tauri::command]
+fn engine_status() -> reka_backend::engine::Engine {
+    reka_backend::engine::status()
+}
+
+/// Is the Steam client running? Online-fix multiplayer needs it.
+#[tauri::command]
+fn steam_status() -> bool {
+    reka_backend::launch::steam_running()
+}
+
+/// Start the Steam client through its own URI handler, so an online-fix game
+/// can authenticate. The UI calls this from the Steam-not-running dialog; it
+/// does not relaunch the game, matching Ascendara (the user presses Play
+/// again once Steam is up).
+#[tauri::command]
+fn start_steam() -> Result<bool, Error> {
+    reka_backend::launch::start_steam()?;
+    Ok(true)
+}
+
+/// Launch an installed game. Windows spawns it; macOS returns an honest
+/// unsupported-platform error until the Wine engine phase ships.
+#[tauri::command]
+async fn play_game(
+    folder: String,
+    title: String,
+) -> Result<reka_backend::launch::PlayReport, Error> {
+    tauri::async_runtime::spawn_blocking(move || {
+        reka_backend::launch::play(std::path::Path::new(&folder), &title)
+    })
+    .await
+    .map_err(|e| {
+        Error::new(reka_backend::Code::Internal, "The launch worker stopped.")
+            .with_detail(e.to_string())
+    })?
+}
+
+/// Ask a running download to stop. Resolves false when nothing with that id
+/// is transferring; the transfer itself ends with the `cancelled` code and
+/// cleans up its partial file.
+#[tauri::command]
+fn cancel_download(id: String) -> Result<bool, Error> {
+    Ok(download::cancel(&id))
+}
+
+/// Install one runtime by key, for a retry after a failure.
+#[tauri::command]
+async fn install_one(key: String) -> Result<Outcome, Error> {
+    if cfg!(windows) {
+        let runtime = runtimes::find(&key).ok_or_else(|| {
+            Error::new(
+                reka_backend::Code::InvalidInput,
+                format!("Reka does not know a runtime called {key}."),
+            )
+        })?;
+        Ok(reka_backend::install::install_runtime(runtime))
+    } else if key == "rosetta" {
+        Ok(reka_backend::install::install_rosetta())
+    } else if key == "wine" {
+        Ok(reka_backend::install::install_wine())
+    } else {
+        Err(Error::new(
+            reka_backend::Code::InvalidInput,
+            format!("{key} is not installed on this platform."),
+        ))
+    }
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            app_status,
+            platform_info,
+            suggested_locations,
+            check_folder,
+            dependency_report,
+            install_dependencies,
+            install_one,
+            compat_status,
+            catalog_page,
+            catalog_search,
+            catalog_category,
+            catalog_cover,
+            catalog_refresh,
+            game_detail,
+            download_game,
+            cancel_download,
+            scan_game,
+            scan_library,
+            import_folder,
+            import_steam,
+            play_steam_uri,
+            engine_status,
+            steam_status,
+            start_steam,
+            play_game
+        ])
+        .run(tauri::generate_context!())
+        .expect("failed to start Reka Gaming");
+}

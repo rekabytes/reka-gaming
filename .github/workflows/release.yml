@@ -1,0 +1,147 @@
+# Builds the desktop app for macOS and Windows and attaches the installers to
+# the GitHub release for the tag.
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# The tag must match "version" in crates/desktop/tauri.conf.json, or the run
+# stops before building.
+#
+# A manual run (workflow_dispatch) builds both installers and keeps them as
+# workflow artifacts only. It creates no release.
+#
+# The builds are not code-signed. macOS Gatekeeper and Windows SmartScreen
+# warn on first launch; the release notes say how to open the app anyway.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: check version and create the release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the app version
+        id: version
+        run: |
+          version=$(jq -r .version crates/desktop/tauri.conf.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match tauri.conf.json version $version. Bump the version or retag."
+            exit 1
+          fi
+      - name: Create the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists."
+            exit 0
+          fi
+          cat > notes.md <<'EOF'
+          ## Reka Gaming desktop
+
+          | System | File |
+          | --- | --- |
+          | macOS, Apple Silicon and Intel | `.dmg` |
+          | Windows 10 or 11, 64-bit | `-setup.exe` or `.msi` |
+
+          These builds are not code-signed yet.
+
+          On macOS, open the `.dmg` and drag Reka Gaming to Applications. If
+          macOS says the app is damaged or cannot be opened, run this once in
+          Terminal, then open the app again:
+
+          ```sh
+          xattr -dr com.apple.quarantine "/Applications/Reka Gaming.app"
+          ```
+
+          On Windows, if SmartScreen stops the installer, click "More info",
+          then "Run anyway".
+          EOF
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Reka Gaming $GITHUB_REF_NAME" \
+            --notes-file notes.md
+
+  build:
+    name: build (${{ matrix.name }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS universal
+            os: macos-latest
+            target: universal-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            bundles: dmg
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            rust-targets: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/desktop/frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: crates/desktop/frontend
+        run: npm ci
+      # rust-cache keeps ~/.cargo/bin, so this is fast after the first run.
+      - name: Install the Tauri CLI
+        shell: bash
+        run: |
+          if ! cargo tauri --version 2>/dev/null | grep -q '^tauri-cli 2\.'; then
+            cargo install tauri-cli --version '^2' --locked
+          fi
+      # beforeBuildCommand in tauri.conf.json builds the frontend.
+      - name: Build
+        working-directory: crates/desktop
+        run: cargo tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: Collect installers
+        id: collect
+        shell: bash
+        run: |
+          bundle="target/${{ matrix.target }}/release/bundle"
+          mkdir -p out
+          find "$bundle" -maxdepth 2 -type f \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.msi' \) -exec cp {} out/ \;
+          ls -l out
+          if [[ -z "$(ls -A out)" ]]; then
+            echo "::error::No installer found under $bundle."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reka-gaming-${{ needs.prepare.outputs.version }}-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+      - name: Attach to the release
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --clobber

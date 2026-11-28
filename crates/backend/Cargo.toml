@@ -1,0 +1,21 @@
+[package]
+name = "reka-backend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+reka-db = { workspace = true }
+ureq = { workspace = true }
+serde_json = { workspace = true }
+zip = { workspace = true }
+url = { workspace = true }
+percent-encoding = { workspace = true }
+unrar = "0.5.8"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+serde_json = { workspace = true }

@@ -1,0 +1,24 @@
+[workspace]
+members = ["crates/desktop", "crates/backend", "crates/db"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77.2"
+
+[workspace.dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0"
+tauri-plugin-dialog = "2.8.4"
+ureq = "3.5.2"
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+url = "=2.5.9"
+percent-encoding = "=2.3.2"
+reka-backend = { path = "crates/backend" }
+reka-db = { path = "crates/db" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

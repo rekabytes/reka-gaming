@@ -1,0 +1,20 @@
+[package]
+name = "reka-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Reka Gaming desktop shell"
+
+[lib]
+name = "reka_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "2.12.7", features = [] }
+tauri-plugin-dialog = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reka-backend = { workspace = true }

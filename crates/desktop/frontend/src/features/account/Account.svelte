@@ -1,0 +1,248 @@
+<script>
+  // Account tab: this machine's setup. Library folder, appearance, version,
+  // and the one destructive action (reset setup) behind a confirm.
+  import Button from "../../lib/ui/Button.svelte";
+  import Card from "../../lib/ui/Card.svelte";
+  import Icon from "../../lib/ui/Icon.svelte";
+  import Badge from "../../lib/ui/Badge.svelte";
+  import StatusLine from "../../lib/ui/StatusLine.svelte";
+  import { invoke } from "../../lib/ipc.js";
+  import { pickFolder } from "../../lib/folderPicker.js";
+  import { report, toAppError } from "../../lib/errors.js";
+  import ErrorNote from "../../lib/ui/ErrorNote.svelte";
+  import { useTheme } from "../../lib/theme.svelte.js";
+
+  let { status, platform, libraryFolder, onFolderChange, onResetSetup } = $props();
+  const theme = useTheme();
+
+  let error = $state(null);
+  let checking = $state(false);
+  let freeBytes = $state(null);
+  let confirmingReset = $state(false);
+
+  // macOS Windows engine: shown only on macOS, with the exact install command.
+  let engine = $state(null);
+  $effect(() => {
+    if (platform?.os !== "macos") return;
+    invoke("engine_status")
+      .then((e) => (engine = e))
+      .catch(() => (engine = null));
+  });
+
+  async function changeFolder() {
+    error = null;
+    checking = true;
+    try {
+      const picked = await pickFolder(libraryFolder || "");
+      if (picked === null) return; // Cancelled is not a failure.
+      const checked = await invoke("check_folder", { path: picked });
+      onFolderChange?.(checked.path);
+      freeBytes = checked.freeBytes ?? null;
+    } catch (thrown) {
+      error = report(toAppError(thrown), "account-folder");
+    } finally {
+      checking = false;
+    }
+  }
+
+  // Show free space for the current folder on first render.
+  $effect(() => {
+    if (!libraryFolder) return;
+    invoke("check_folder", { path: libraryFolder })
+      .then((checked) => (freeBytes = checked.freeBytes ?? null))
+      .catch(() => (freeBytes = null));
+  });
+
+  let freeText = $derived.by(() => {
+    if (typeof freeBytes !== "number") return "";
+    const gib = freeBytes / 1024 ** 3;
+    return gib >= 1 ? `${gib.toFixed(0)} GB free` : `${(freeBytes / 1024 ** 2).toFixed(0)} MB free`;
+  });
+</script>
+
+<div class="page">
+  <header class="head">
+    <h1>Account</h1>
+    <p class="sub">This machine's setup</p>
+  </header>
+
+  <div class="stack">
+    <Card>
+      <div class="row">
+        <span class="row-ico" aria-hidden="true"><Icon name="folder" size={18} /></span>
+        <div class="row-body">
+          <h2>Library folder</h2>
+          <p class="value">{libraryFolder || "Not chosen yet"}</p>
+          {#if freeText}
+            <p class="dim" class:low={freeBytes < 30 * 1024 ** 3}>
+              {freeText}{freeBytes < 30 * 1024 ** 3 ? " — low, games may not fit" : ""}
+            </p>
+          {/if}
+        </div>
+        <Button variant="ghost" disabled={checking} onclick={changeFolder}>
+          {checking ? "Checking…" : "Change"}
+        </Button>
+      </div>
+      {#if error}<ErrorNote {error} />{/if}
+    </Card>
+
+    <Card>
+      <div class="row">
+        <span class="row-ico" aria-hidden="true"><Icon name="moon" size={18} /></span>
+        <div class="row-body">
+          <h2>Appearance</h2>
+          <p class="value">Dark</p>
+          <p class="dim">More themes later. Current: {theme.name}.</p>
+        </div>
+        <Badge mono>dark</Badge>
+      </div>
+    </Card>
+
+    {#if platform?.os === "macos"}
+      <Card>
+        <div class="row">
+          <span class="row-ico" aria-hidden="true"><Icon name="play" size={18} /></span>
+          <div class="row-body">
+            <h2>Windows engine</h2>
+            {#if engine?.available}
+              <StatusLine tone="good">Wine {engine.wineVersion} is installed. Windows games can launch.</StatusLine>
+            {:else if engine}
+              <p class="value">Wine runs Windows games on this Mac. Install it once:</p>
+              <code class="cmd">{engine.installHint}</code>
+            {:else}
+              <StatusLine tone="wait">Checking for Wine…</StatusLine>
+            {/if}
+          </div>
+        </div>
+      </Card>
+    {/if}
+
+    <Card>
+      <div class="row">
+        <span class="row-ico" aria-hidden="true"><Icon name="info" size={18} /></span>
+        <div class="row-body">
+          <h2>About Reka</h2>
+          <p class="value">
+            {#if status?.version}Version {status.version}{:else}Version unknown{/if}
+            {#if platform?.label} · {platform.label}{#if platform.arch} ({platform.arch}){/if}{/if}
+          </p>
+          {#if status?.ready}
+            <StatusLine tone="good">Core ready</StatusLine>
+          {/if}
+        </div>
+      </div>
+    </Card>
+
+    <Card>
+      <div class="row">
+        <span class="row-ico" aria-hidden="true"><Icon name="refresh-cw" size={18} /></span>
+        <div class="row-body">
+          <h2>Reset setup</h2>
+          <p class="dim">Runs onboarding again. Downloaded games are not deleted.</p>
+        </div>
+        {#if confirmingReset}
+          <div class="confirm">
+            <Button variant="ghost" onclick={() => (confirmingReset = false)}>Keep</Button>
+            <Button onclick={() => { confirmingReset = false; onResetSetup?.(); }}>Reset</Button>
+          </div>
+        {:else}
+          <Button variant="ghost" onclick={() => (confirmingReset = true)}>Reset…</Button>
+        {/if}
+      </div>
+    </Card>
+  </div>
+</div>
+
+<style>
+  .page {
+    width: 100%;
+    max-width: 44rem;
+    margin: 0 auto;
+    padding: 0 2rem calc(2rem + var(--nav-h, 4.4rem));
+  }
+
+  .head {
+    padding: 0.9rem 0 1rem;
+  }
+
+  .head h1 {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .sub {
+    margin: 0.25rem 0 0;
+    color: var(--text-faint);
+    font-size: 0.82rem;
+  }
+
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    margin-top: 0.6rem;
+  }
+
+  .row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.9rem;
+  }
+
+  .row-ico {
+    display: grid;
+    place-items: center;
+    width: 2.3rem;
+    height: 2.3rem;
+    flex: none;
+    border-radius: var(--radius-control);
+    background: var(--accent-tint);
+    color: var(--accent-soft);
+  }
+
+  .row-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .row-body h2 {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+  }
+
+  .cmd {
+    display: block;
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.7rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: var(--bg);
+    font-size: 0.78rem;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+
+  .value {
+    margin: 0.3rem 0 0;
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+  }
+
+  .dim {
+    margin: 0.25rem 0 0;
+    color: var(--text-faint);
+    font-size: 0.78rem;
+  }
+
+  .dim.low {
+    color: var(--warn);
+  }
+
+  .confirm {
+    display: flex;
+    gap: 0.5rem;
+  }
+</style>
