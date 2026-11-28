@@ -213,7 +213,8 @@ fn run_elevated(path: &Path, args: &[&str], is_msi: bool) -> Result<u32> {
             Error::new(Code::Io, "Could not start the installer.").with_detail(e.to_string())
         })?;
 
-    Ok(status.code().unwrap_or(1))
+    // Windows exit codes are u32. The cast keeps the bits, so 0x80070666 survives.
+    Ok(status.code().map(|code| code as u32).unwrap_or(1))
 }
 
 /// Minimal base64 for the PowerShell payload. No extra crate for one call.
