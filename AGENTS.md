@@ -26,6 +26,11 @@ matter sets `disable-model-invocation: true`, so the runtime will not load it on
 its own. Read it yourself before writing user-facing text. When unslop and
 another house style disagree, unslop wins.
 
+`.agents/skills/reka-release/SKILL.md` is what "release new tag" means: bump,
+tag, watch the release, then redeploy reka-api and reka-admin on `rkb`. Read it
+before tagging or touching the production server. Only the desktop app updates
+itself; the server is redeployed as part of each release.
+
 `.agents/skills/reka-downloads/SKILL.md` covers how a share link becomes a
 download: the BuzzHeavier resolver, the hidden webview, split releases and
 extraction. Read it before changing download code. `docs/downloads.md` has the

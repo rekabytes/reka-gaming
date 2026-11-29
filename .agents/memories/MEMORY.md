@@ -967,3 +967,17 @@ get a token from our own API), then handle 1..N files per link.
   action. A question gets words only. No version bumps, tags, releases or
   deploys unless asked in that message. "Continue X" when X is done: say so,
   list what is left, wait.
+
+## Releases: desktop updates itself, server is redeployed (2026-11-29)
+
+- The user wants automatic update detection for the DESKTOP APP only (Tauri
+  updater, copied from Hibiscus: sign_updates job, latest.json). Not for the
+  server or admin. An earlier session built a cron auto-upgrade for rkb; the
+  user rejected it ("the one i want update detect is desktop app not webapp").
+- "Release new tag" = the whole procedure in `.agents/skills/reka-release/`:
+  bump, tag, watch every job, check assets and images, then redeploy rkb by
+  hand in the same turn (backup, carry over compose changes, REKA_VERSION,
+  pull, up -d, live checks).
+- Rooxcode and auth-rekabytes on rkb run `:latest` images in Coolify. Their
+  repo compose files pin a version variable; the live setup does not. Check
+  the live setup, not only the repo file, before copying a pattern.
