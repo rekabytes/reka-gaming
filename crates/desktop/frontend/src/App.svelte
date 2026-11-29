@@ -11,6 +11,7 @@
   import Library from "./features/library/Library.svelte";
   import Account from "./features/account/Account.svelte";
   import Activation from "./features/activation/Activation.svelte";
+  import UpdateBanner from "./features/update/UpdateBanner.svelte";
   import { stage } from "./lib/activation.js";
   import BottomNav from "./lib/ui/BottomNav.svelte";
   import { activeTab, showsNavbar, libraryBadge, navCollapsed } from "./lib/ui/tabs.js";
@@ -191,6 +192,8 @@
 {/if}
 
 <svelte:window onscrollcapture={onAnyScroll} />
+
+<UpdateBanner />
 
 {#if showsNavbar(screen) && !gated}
   <BottomNav active={navActive} badge={navBadge} collapsed={navFolded} onNavigate={goTab} />

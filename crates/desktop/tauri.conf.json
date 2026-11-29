@@ -36,5 +36,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REKA_UPDATER_PUBKEY_NOT_SET",
+      "endpoints": [
+        "https://github.com/rekabytes/reka-gaming/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

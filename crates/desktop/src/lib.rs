@@ -1,6 +1,7 @@
 //! The command surface the Svelte frontend calls. Logic lives in the crates.
 
 mod provider_window;
+mod updater;
 
 use reka_backend::catalog::Catalog;
 use reka_backend::download::{self, Progress, Receipt};
@@ -312,6 +313,19 @@ async fn account_sign_out() -> Result<(), Error> {
     reka_backend::account::sign_out()
 }
 
+/// A newer Reka release, or null when this is the latest.
+#[tauri::command]
+async fn update_check(app: tauri::AppHandle) -> Result<Option<updater::UpdateInfo>, Error> {
+    updater::check(&app).await
+}
+
+/// Install the newer release and restart into it. Returns false when there
+/// was nothing to install.
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle) -> Result<bool, Error> {
+    updater::install(&app).await
+}
+
 /// Install one runtime by key, for a retry after a failure.
 #[tauri::command]
 async fn install_one(key: String) -> Result<Outcome, Error> {
@@ -338,6 +352,7 @@ async fn install_one(key: String) -> Result<Outcome, Error> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             app_status,
             platform_info,
@@ -352,6 +367,8 @@ pub fn run() {
             account_gate,
             account_activate,
             account_sign_out,
+            update_check,
+            update_install,
             compat_status,
             catalog_page,
             catalog_search,

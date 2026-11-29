@@ -22,6 +22,11 @@
 # the installers as run artifacts for 5 days. It also builds the image without
 # pushing it. It publishes nothing.
 #
+# The sign_updates job signs the update files with the Tauri updater key and
+# writes latest.json, which installed apps read to update themselves (copied
+# from Hibiscus' release-desktop.yml). It is the only job that sees that secret,
+# and it runs no repository code.
+#
 # Only the provenance job can sign, and only the publish job can write to the
 # repository. Neither runs repository code. The image job can write packages
 # only, to push the image.
@@ -69,6 +74,10 @@ jobs:
         run: |
           [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || exit 1
           if [ -n "$RELEASE_TAG" ]; then
+            if jq -e '.plugins.updater.pubkey | test("NOT_SET") or length < 40' crates/desktop/tauri.conf.json >/dev/null; then
+              echo "::error::plugins.updater.pubkey in crates/desktop/tauri.conf.json is not set. See docs/self-hosting.md, Updates."
+              exit 1
+            fi
             [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
               echo "::error::$RELEASE_TAG is not a vX.Y.Z tag."; exit 1; }
             app=$(jq -r .version crates/desktop/tauri.conf.json)
@@ -120,9 +129,9 @@ jobs:
           (cd crates/desktop/frontend && npm ci)
           # beforeBuildCommand in tauri.conf.json builds the frontend.
           cd crates/desktop
-          cargo tauri build --ci --target universal-apple-darwin --bundles dmg
-          # Fail if the API address did not make it into the binary. The .app
-          # folder is removed once the dmg is built, so check the binary itself.
+          # The .app bundle is asked for too; the update archive is made from it.
+          cargo tauri build --ci --target universal-apple-darwin --bundles app,dmg
+          # Fail if the API address did not make it into the binary.
           grep -qF "$REKA_API_URL" ../../target/universal-apple-darwin/release/reka-desktop \
             || { echo "::error::The built app does not contain $REKA_API_URL."; exit 1; }
       - name: Name the file and record its digest
@@ -131,9 +140,12 @@ jobs:
         run: |
           shopt -s nullglob
           built=(target/universal-apple-darwin/release/bundle/dmg/*.dmg)
-          test "${#built[@]}" -eq 1
+          app=(target/universal-apple-darwin/release/bundle/macos/*.app)
+          test "${#built[@]}" -eq 1 && test "${#app[@]}" -eq 1
           mkdir -p dist
           cp "${built[0]}" dist/reka-gaming-universal-apple-darwin.dmg
+          # The updater replaces the app with the .app inside this archive.
+          tar -czf dist/reka-gaming-universal-apple-darwin.app.tar.gz -C "$(dirname "${app[0]}")" "$(basename "${app[0]}")"
           (cd dist && shasum -a 256 reka-gaming-* > receipt-macos)
           printf 'sha256=%s\n' "$(shasum -a 256 dist/receipt-macos | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -193,6 +205,85 @@ jobs:
         with:
           name: reka-x86_64-pc-windows-msvc
           path: dist/*
+          if-no-files-found: error
+          retention-days: 5
+
+  sign_updates:
+    if: github.event_name == 'push'
+    needs: [verify, macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.receipt.outputs.sha256 }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: reka-*
+          path: dist
+          merge-multiple: true
+      - name: Verify build receipts
+        shell: bash
+        env:
+          MACOS_SHA: ${{ needs.macos.outputs.sha256 }}
+          WINDOWS_SHA: ${{ needs.windows.outputs.sha256 }}
+        run: |
+          shopt -s nullglob dotglob
+          files=(dist/*)
+          # 4 built files and the 2 build receipts.
+          test "${#files[@]}" -eq 6
+          [[ "$MACOS_SHA" =~ ^[0-9a-f]{64}$ && "$WINDOWS_SHA" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          for file in "${files[@]}"; do
+            test -f "$file" && test ! -L "$file" || exit 1
+          done
+          printf '%s  %s\n' "$MACOS_SHA" dist/receipt-macos "$WINDOWS_SHA" dist/receipt-windows | sha256sum -c
+          test "$(wc -l < dist/receipt-macos)" -eq 2 && test "$(wc -l < dist/receipt-windows)" -eq 2
+          (cd dist && sha256sum -c receipt-macos && sha256sum -c receipt-windows)
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Sign the update files
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "::error::The TAURI_SIGNING_PRIVATE_KEY secret is missing, so the update files can't be signed. See docs/self-hosting.md, Updates."; exit 1; }
+          # Only the pinned Tauri CLI runs with the key: no checkout, no repository code, no install scripts.
+          npm install --prefix "$RUNNER_TEMP/tauri" --no-save --ignore-scripts "@tauri-apps/cli@$TAURI_CLI_VERSION"
+          for file in dist/reka-gaming-universal-apple-darwin.app.tar.gz dist/reka-gaming-x86_64-pc-windows-msvc-setup.exe; do
+            "$RUNNER_TEMP/tauri/node_modules/.bin/tauri" signer sign "$file"
+            test -s "$file.sig"
+          done
+      - name: Write the update manifest
+        id: receipt
+        shell: bash
+        env:
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+          base="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG"
+          jq -n \
+            --arg version "${RELEASE_TAG#v}" \
+            --arg notes "https://github.com/$GH_REPO/releases/tag/$RELEASE_TAG" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg mac_url "$base/reka-gaming-universal-apple-darwin.app.tar.gz" \
+            --rawfile mac_sig dist/reka-gaming-universal-apple-darwin.app.tar.gz.sig \
+            --arg windows_url "$base/reka-gaming-x86_64-pc-windows-msvc-setup.exe" \
+            --rawfile windows_sig dist/reka-gaming-x86_64-pc-windows-msvc-setup.exe.sig \
+            '{version: $version, notes: $notes, pub_date: $date, platforms: {
+              "darwin-aarch64": {signature: $mac_sig, url: $mac_url},
+              "darwin-x86_64": {signature: $mac_sig, url: $mac_url},
+              "windows-x86_64": {signature: $windows_sig, url: $windows_url}}}' > dist/latest.json
+          mkdir updates
+          mv dist/*.sig dist/latest.json updates/
+          (cd updates && sha256sum reka-gaming-*.sig latest.json > receipt-updates)
+          printf 'sha256=%s\n' "$(sha256sum updates/receipt-updates | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reka-updates
+          path: updates/*
           if-no-files-found: error
           retention-days: 5
 
@@ -300,7 +391,7 @@ jobs:
 
   provenance:
     if: github.event_name == 'push'
-    needs: [verify, macos, windows]
+    needs: [verify, macos, windows, sign_updates]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -318,19 +409,20 @@ jobs:
         env:
           MACOS_SHA: ${{ needs.macos.outputs.sha256 }}
           WINDOWS_SHA: ${{ needs.windows.outputs.sha256 }}
+          UPDATES_SHA: ${{ needs.sign_updates.outputs.sha256 }}
         run: |
           shopt -s nullglob dotglob
           files=(dist/*)
-          # 3 installers and the 2 build receipts.
-          test "${#files[@]}" -eq 5
-          [[ "$MACOS_SHA" =~ ^[0-9a-f]{64}$ && "$WINDOWS_SHA" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          # 4 built files, 2 signatures, latest.json and the 3 receipts.
+          test "${#files[@]}" -eq 10
+          [[ "$MACOS_SHA" =~ ^[0-9a-f]{64}$ && "$WINDOWS_SHA" =~ ^[0-9a-f]{64}$ && "$UPDATES_SHA" =~ ^[0-9a-f]{64}$ ]] || exit 1
           for file in "${files[@]}"; do
             test -f "$file" && test ! -L "$file" || exit 1
           done
-          # Each receipt is the one its build recorded, and lists exactly that build's files.
-          printf '%s  %s\n' "$MACOS_SHA" dist/receipt-macos "$WINDOWS_SHA" dist/receipt-windows | sha256sum -c
-          test "$(wc -l < dist/receipt-macos)" -eq 1 && test "$(wc -l < dist/receipt-windows)" -eq 2
-          (cd dist && sha256sum -c receipt-macos && sha256sum -c receipt-windows)
+          # Each receipt is the one its job recorded, and lists exactly that job's files.
+          printf '%s  %s\n' "$MACOS_SHA" dist/receipt-macos "$WINDOWS_SHA" dist/receipt-windows "$UPDATES_SHA" dist/receipt-updates | sha256sum -c
+          test "$(wc -l < dist/receipt-macos)" -eq 2 && test "$(wc -l < dist/receipt-windows)" -eq 2 && test "$(wc -l < dist/receipt-updates)" -eq 3
+          (cd dist && sha256sum -c receipt-macos && sha256sum -c receipt-windows && sha256sum -c receipt-updates)
           rm dist/receipt-*
       - name: Sign the installers
         id: attest
@@ -344,15 +436,19 @@ jobs:
         env:
           BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
         run: |
-          (cd dist && sha256sum reka-gaming-* > SHA256SUMS)
+          (cd dist && sha256sum reka-gaming-* latest.json > SHA256SUMS)
           cp "$BUNDLE_PATH" dist/reka-gaming-provenance.sigstore.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
           path: |
             dist/reka-gaming-universal-apple-darwin.dmg
+            dist/reka-gaming-universal-apple-darwin.app.tar.gz
+            dist/reka-gaming-universal-apple-darwin.app.tar.gz.sig
             dist/reka-gaming-x86_64-pc-windows-msvc-setup.exe
+            dist/reka-gaming-x86_64-pc-windows-msvc-setup.exe.sig
             dist/reka-gaming-x86_64-pc-windows-msvc.msi
+            dist/latest.json
             dist/SHA256SUMS
             dist/reka-gaming-provenance.sigstore.json
           if-no-files-found: error
@@ -380,7 +476,9 @@ jobs:
           [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
           shopt -s nullglob dotglob
           files=(dist/*)
-          test "${#files[@]}" -eq 5
+          # 3 installers, the macOS update archive, 2 update signatures,
+          # latest.json, SHA256SUMS and the provenance file.
+          test "${#files[@]}" -eq 9
           # A release someone made on this tag by hand, draft or published.
           # Fill it when it has no files yet; never touch one that already has
           # files, so a rerun cannot replace installers people downloaded.
