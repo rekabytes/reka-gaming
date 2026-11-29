@@ -177,6 +177,39 @@ with the username and password you gave them on the Sellers page. Give
 sellers only this link, never the admin one. Without `SELLER_URL_KEY` the
 seller page is 404.
 
+`SELLER_URL_KEY` needs 16 or more characters in production and must differ
+from `ADMIN_URL_KEY`. reka-admin refuses to start otherwise. On rkb it lives
+in `/mnt/storage/reka-gaming/admin.env` (mode 600); add it there and run
+`docker compose up -d admin`.
+
+### Becoming a seller
+
+There is no sign-up form. Anyone who could open a sign-up page could make
+keys, so each seller is added by the admin:
+
+1. The seller asks on Discord or Telegram, and you agree a price: RM 20 a
+   key for a reseller, or RM 0 for the free seller with a monthly cap.
+2. On the admin's Sellers page, fill in "Add a seller": username, name,
+   a password of 10+ characters, the price per key, and the keys per month
+   (empty means no cap).
+3. Send the seller their username, the password and the seller link above,
+   in a private message. Never post the link in a channel.
+4. A paid seller pays you on Discord or Telegram. Record it with Top up on
+   their row; the keys they paid for are added to their balance.
+5. The seller signs in on the link and makes keys for their buyers, 1 to 10
+   at a time, up to their balance or monthly cap.
+
+Only the admin can revoke a key or reset a key's PC. To stop a seller, use
+Turn off on their row; that also signs them out.
+
+### When the Sellers page shows 404 errors
+
+If the Sellers page is blank and the browser console shows
+`GET /api/seller/v1/me 404`, the admin page is being routed to the seller
+side, and the seller side is off. Both are covered in issue #17: the
+frontend needs the exact `/seller` path check, and `SELLER_URL_KEY` must be
+set. Setting the key alone is not enough.
+
 ## 7. Turn on activation
 
 Once the app can sign in against your issuer, set

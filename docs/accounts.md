@@ -165,6 +165,9 @@ audit log.
 Resellers and the free seller make keys themselves on the seller page, so the
 admin does not hand out each key.
 
+- Sellers cannot sign themselves up. A seller asks on Discord or Telegram
+  and the admin creates the account; `docs/self-hosting.md`, Becoming a
+  seller, has the steps.
 - The admin adds a seller on the Sellers page: username, name, password,
   price per key and an optional cap on keys per month. A price of RM 0 is a
   free seller.
