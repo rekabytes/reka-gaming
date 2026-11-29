@@ -3557,7 +3557,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reka-admin"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "axum",
  "http-body-util",
@@ -3573,7 +3573,7 @@ dependencies = [
 
 [[package]]
 name = "reka-api"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3595,7 +3595,7 @@ dependencies = [
 
 [[package]]
 name = "reka-backend"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
@@ -3612,7 +3612,7 @@ dependencies = [
 
 [[package]]
 name = "reka-db"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
@@ -3624,7 +3624,7 @@ dependencies = [
 
 [[package]]
 name = "reka-desktop"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "reka-backend",
  "serde",
