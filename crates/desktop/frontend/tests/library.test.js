@@ -38,3 +38,33 @@ test("sizes read in MB or GB", () => {
   assert.equal(formatBytes(0), "");
   assert.equal(formatBytes(2 * 1024 ** 3), "2.0 GB");
 });
+
+// --- where a download's appId comes from (issue #15) ------------------------
+
+test("a job's own appId wins over a scanned record's", () => {
+  const jobs = [{ path: "/g/A", title: "A", id: "a", extracted: true, steamAppId: 111 }];
+  const byFolder = new Map([["/g/A", { steamAppId: 222 }]]);
+  const items = libraryItems(jobs, [], byFolder);
+  assert.equal(items[0].appId, 111, "the job knew the id at download time");
+});
+
+test("an unextracted download still gets art from its job", () => {
+  // No sidecar is written unless extraction succeeds, so the scan finds
+  // nothing for this folder. The job alone has to answer.
+  const jobs = [{ path: "/g/Zip", title: "Zip", id: "zip", extracted: false, steamAppId: 333 }];
+  const items = libraryItems(jobs, [], new Map());
+  assert.equal(items[0].appId, 333);
+});
+
+test("a job stored before the appId existed still borrows from the scan", () => {
+  const jobs = [{ path: "/g/Old", title: "Old", id: "old", extracted: true }];
+  const byFolder = new Map([["/g/Old", { steamAppId: 444 }]]);
+  const items = libraryItems(jobs, [], byFolder);
+  assert.equal(items[0].appId, 444);
+});
+
+test("with no appId anywhere the item reports none", () => {
+  const jobs = [{ path: "/g/None", title: "None", id: "none", extracted: true, steamAppId: null }];
+  const items = libraryItems(jobs, [], new Map());
+  assert.equal(items[0].appId, null);
+});

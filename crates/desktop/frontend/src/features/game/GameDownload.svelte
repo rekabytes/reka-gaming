@@ -4,13 +4,15 @@
   import { downloads, downloadGame, cancelGame, isActive, jobKey } from "../downloads/jobs.svelte.js";
   import DownloadStatus from "../downloads/DownloadStatus.svelte";
 
-  let { id, title, downloadReady, libraryFolder, onDownloads } = $props();
+  let { id, title, steamAppId, downloadReady, libraryFolder, onDownloads } = $props();
   let job = $derived(downloads.get(jobKey(id)));
   let running = $derived(isActive(job));
 
   function start() {
     if (running || !libraryFolder || !downloadReady) return;
-    downloadGame({ id, title, folder: libraryFolder });
+    // The appId goes with the job: a download that is not extracted writes no
+    // sidecar, and the Library would then have no way to find its art.
+    downloadGame({ id, title, folder: libraryFolder, steamAppId });
     onDownloads();
   }
 

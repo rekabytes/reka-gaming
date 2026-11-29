@@ -46,3 +46,18 @@ test("isSteamOwned needs both source and a launch URI", () => {
   assert.equal(isSteamOwned({ source: "steam" }), false);
   assert.equal(isSteamOwned({ source: "reka", launchUri: "steam://rungameid/1" }), false);
 });
+
+test("a rescan that forgets an appId keeps the one already known", () => {
+  const store = new SvelteMap();
+  mergeScans(store, [entry("/games/A", "reka", { steamAppId: 1234 })]);
+  // The same folder, now seen without an id: an offline index read returns the
+  // bare folder record. It must not wipe the id the first scan resolved.
+  mergeScans(store, [entry("/games/A", "manual", { steamAppId: null })]);
+  assert.equal(store.get("/games/A").steamAppId, 1234);
+});
+
+test("a rescan that learns a real appId takes the new one", () => {
+  const store = new SvelteMap([["/g", entry("/g", "reka", { steamAppId: 1 })]]);
+  mergeScans(store, [entry("/g", "reka", { steamAppId: 2 })]);
+  assert.equal(store.get("/g").steamAppId, 2);
+});

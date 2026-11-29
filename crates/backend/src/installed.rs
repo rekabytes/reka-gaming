@@ -318,6 +318,33 @@ mod tests {
     }
 }
 
+/// Fill in what the game index knows about scanned folders.
+///
+/// A folder Reka did not download has no sidecar, so it comes back with no app
+/// id and the Library cannot fetch its art. The index carries the id for every
+/// title it knows, so a scan can say what a folder is from its name alone. The
+/// table is built once and shared, however many folders are scanned.
+///
+/// A sidecar is never rewritten here; this only fills what the scan reports.
+pub fn enrich(games: &mut [Installed]) {
+    crate::catalog::with_titles(|titles| {
+        if titles.is_empty() {
+            return;
+        }
+        for game in games {
+            let hit = titles.resolve_folder(&game.folder, &game.title, &game.catalog_id);
+            // A recorded id outranks a guessed one, and a recorded catalog id is
+            // never replaced: enrich only fills gaps.
+            if game.steam_app_id.is_none() {
+                game.steam_app_id = hit.app_id;
+            }
+            if game.catalog_id.is_empty() {
+                game.catalog_id = hit.catalog_id.unwrap_or_default();
+            }
+        }
+    });
+}
+
 /// Record a completed Reka download next to the files we just wrote. The
 /// sidecar carries the catalog id so a re-scan matches the card and art.
 /// Never fatal: a failed sidecar write must not fail the download.

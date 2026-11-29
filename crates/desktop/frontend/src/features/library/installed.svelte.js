@@ -27,6 +27,19 @@ export function mergeScans(target, incoming) {
     const key = installKey(entry);
     const current = target.get(key);
     if (current && current.source === "reka" && entry.source !== "reka") continue;
+    // A scan can miss what an earlier one knew: the same folder may come back
+    // with no appId, or as "manual" when it is really a Reka download. Fill the
+    // record's gaps instead of replacing it.
+    if (current) {
+      target.set(key, {
+        ...entry,
+        steamAppId: entry.steamAppId ?? current.steamAppId ?? null,
+        catalogId: entry.catalogId || current.catalogId || "",
+        launchUri: entry.launchUri ?? current.launchUri,
+        source: entry.source === "reka" ? "reka" : current.source,
+      });
+      continue;
+    }
     target.set(key, entry);
   }
   return target;

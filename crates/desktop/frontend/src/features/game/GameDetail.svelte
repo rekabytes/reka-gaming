@@ -137,8 +137,8 @@
         <section class="panel">
           <h2 bind:this={downloadHeading} tabindex="-1" class="scroll-mt-5">Download</h2>
           {#key detail.id}
-            <GameDownload id={detail.id} title={detail.title} downloadReady={detail.downloadReady}
-              {libraryFolder} {onDownloads} />
+            <GameDownload id={detail.id} title={detail.title} steamAppId={detail.steamAppId}
+              downloadReady={detail.downloadReady} {libraryFolder} {onDownloads} />
           {/key}
         </section>
 

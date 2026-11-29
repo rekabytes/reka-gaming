@@ -24,7 +24,10 @@ export function libraryItems(saved, detected, installedByFolder = new Map()) {
     return {
       key: job.path,
       title: job.title,
-      appId: found?.steamAppId ?? null,
+      // The job's own appId comes from the index at download time, so it is
+      // there even when no sidecar was written. The scanned record only fills
+      // the gap for a job recorded before that was kept.
+      appId: job.steamAppId ?? found?.steamAppId ?? null,
       source: "reka",
       folder: job.path,
       size: formatBytes(job.totalBytes),

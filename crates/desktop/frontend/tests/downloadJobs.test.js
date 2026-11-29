@@ -210,3 +210,66 @@ test("cancelling a game with no live download is a no-op", async () => {
   const { cancelGame } = await import("../src/features/downloads/jobs.svelte.js");
   assert.equal(await cancelGame("not-running"), false);
 });
+
+// --- the Steam appId rides on the job (issue #15) ---------------------------
+
+test("a job keeps its steamAppId through a finished download and in history", async () => {
+  const id = "fixture-appid";
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      transformCallback() { return 3; },
+      unregisterCallback() {},
+      async invoke() {
+        return { path: "/library/Fixture", extracted: false };
+      },
+    },
+  };
+  globalThis.localStorage = fakeStorage();
+  const { downloadGame, downloads, jobKey } = await import("../src/features/downloads/jobs.svelte.js");
+
+  await downloadGame({ id, title: "Fixture", folder: "/library", steamAppId: 1234 });
+
+  const job = downloads.get(jobKey(id));
+  // extracted: false matters. No sidecar gets written for an unextracted
+  // download, so the job is the only place the appId can come from.
+  assert.equal(job.steamAppId, 1234);
+  assert.equal(job.extracted, false);
+  const history = JSON.parse(localStorage.getItem("reka.downloadHistory"));
+  const row = history.find((j) => j.id === id);
+  assert.equal(row.steamAppId, 1234, "the appId survives a restart");
+  downloads.delete(jobKey(id));
+});
+
+test("a job with no appId in the index stores null, not undefined", async () => {
+  const id = "fixture-no-appid";
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      transformCallback() { return 4; },
+      unregisterCallback() {},
+      async invoke() { return { path: "/library/X" }; },
+    },
+  };
+  globalThis.localStorage = fakeStorage();
+  const { downloadGame, downloads } = await import("../src/features/downloads/jobs.svelte.js");
+  await downloadGame({ id, title: "X", folder: "/library" });
+  assert.equal(downloads.get(id).steamAppId, null);
+  const history = JSON.parse(localStorage.getItem("reka.downloadHistory"));
+  assert.equal(history.find((j) => j.id === id).steamAppId, null);
+  downloads.delete(id);
+});
+
+test("saveHistory and loadHistory round-trip steamAppId and reject a hostile one", () => {
+  const storage = fakeStorage();
+  saveHistory(
+    [
+      { key: "a", id: "a", title: "A", folder: "/g", state: "saved", steamAppId: 99 },
+      { key: "b", id: "b", title: "B", folder: "/g", state: "saved", steamAppId: "99; DROP" },
+      { key: "c", id: "c", title: "C", folder: "/g", state: "saved" },
+    ],
+    storage,
+  );
+  const loaded = loadHistory(storage);
+  assert.equal(loaded[0].steamAppId, 99);
+  assert.equal(loaded[1].steamAppId, null, "a non-number appId is dropped, not trusted");
+  assert.equal(loaded[2].steamAppId, null, "an old row without the field reads as null");
+});

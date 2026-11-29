@@ -113,11 +113,17 @@ async fn catalog_cover(
             ))
         }
     };
-    // No appId in the index: ask the official Steam store search once per
-    // title (disk-cached, exact match only) before giving up on art.
+    // No appId. Try our own game index first: its titles are the ones a folder
+    // was named from, it needs no network, and a decorated name still matches.
+    // Only then the official Steam store search, once per title (disk-cached,
+    // exact match only). Kept in this order deliberately, and short-circuited:
+    // `or()` would evaluate the Steam call even on an index hit.
     let resolved = if app_id == 0 {
         match title.as_deref().map(str::trim) {
-            Some(t) if !t.is_empty() => reka_backend::steam::resolve_title(t)?.unwrap_or(0),
+            Some(t) if !t.is_empty() => match reka_backend::catalog::app_id_for_folder(t) {
+                Some(id) => id,
+                None => reka_backend::steam::resolve_title(t)?.unwrap_or(0),
+            },
             _ => 0,
         }
     } else {
@@ -179,6 +185,8 @@ async fn scan_game(folder: String) -> Result<Option<reka_backend::onlinefix::Onl
 }
 
 /// Scan library roots for installed games (sidecar or exe heuristic).
+/// Folders the index recognises come back with their Steam app id, so the
+/// Library can fetch cover art for a game Reka never downloaded.
 #[tauri::command]
 async fn scan_library(
     roots: Vec<String>,
@@ -195,6 +203,7 @@ async fn scan_library(
             }
         }
     }
+    reka_backend::installed::enrich(&mut out);
     Ok(out)
 }
 
@@ -204,10 +213,12 @@ async fn import_folder(
     folder: String,
     title: Option<String>,
 ) -> Result<reka_backend::installed::Installed, Error> {
-    reka_backend::installed::add_folder(
+    let mut added = reka_backend::installed::add_folder(
         std::path::Path::new(&folder),
         title.as_deref().unwrap_or(""),
-    )
+    )?;
+    reka_backend::installed::enrich(std::slice::from_mut(&mut added));
+    Ok(added)
 }
 
 /// Ask Steam (not Reka) to launch one of its own games. The URI is

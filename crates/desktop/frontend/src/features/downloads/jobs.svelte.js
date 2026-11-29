@@ -76,6 +76,7 @@ export function loadHistory(storage = globalThis.localStorage) {
     return list
       .filter((j) => j && typeof j.id === "string" && typeof j.title === "string"
         && ["saved", "failed", "cancelled"].includes(j.state))
+      .map((j) => ({ ...j, steamAppId: Number.isFinite(j.steamAppId) ? j.steamAppId : null }))
       .slice(0, HISTORY_MAX);
   } catch {
     return [];
@@ -88,6 +89,7 @@ export function saveHistory(jobs, storage = globalThis.localStorage) {
       .filter((j) => ["saved", "failed", "cancelled"].includes(j.state))
       .map((j) => ({
         key: j.key, id: j.id, title: j.title, folder: j.folder,
+        steamAppId: Number.isFinite(j.steamAppId) ? j.steamAppId : null,
         state: j.state, path: j.path ?? "", extracted: j.extracted === true,
         totalBytes: j.progress?.totalBytes ?? j.totalBytes ?? 0,
         finishedAt: j.finishedAt ?? Date.now(),
@@ -110,10 +112,13 @@ for (const j of loadHistory()) {
 
 // --- job lifecycle ---------------------------------------------------------
 
-export async function downloadGame({ id, title, folder }) {
+export async function downloadGame({ id, title, folder, steamAppId = null }) {
   const key = jobKey(id);
   if (isActive(downloads.get(key))) return;
-  const job = { key, id, title, folder };
+  // The appId rides on the job so the Library can fetch art for a download that
+  // never produced a sidecar: an archive left unpacked, or an extract that
+  // failed after the bytes landed.
+  const job = { key, id, title, folder, steamAppId };
   downloads.delete(key);
   downloads.set(key, { ...job, state: "connecting", history: [], speed: 0 });
   const bridge = window.__TAURI_INTERNALS__;

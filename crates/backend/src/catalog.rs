@@ -203,6 +203,84 @@ pub(crate) fn find_raw(id: &str) -> Result<(usize, RawGame)> {
         })
 }
 
+/// Every index title, keyed for folder-name matching. Empty when the index
+/// cannot be read, so a scan with no network still lists games. Called only
+/// through `with_titles`, which decides how often it may run.
+fn titles_by_folder_name() -> crate::library_match::Titles {
+    let mut out = crate::library_match::Titles::new();
+    let Ok(index) = load_index(Duration::from_secs(60 * 30)) else {
+        return out;
+    };
+    for game in ranked(index.games) {
+        let Some(app_id) = game.steam_app_id else {
+            continue;
+        };
+        out.insert(&game.game, app_id, &game.game_id);
+    }
+    out
+}
+
+/// How long a title table stays current. The index on disk refreshes every 30
+/// minutes; this only stops a Library of a hundred folders from parsing the
+/// same 3 MB index a hundred times.
+const TITLES_TTL: Duration = Duration::from_secs(60 * 10);
+
+/// How long to wait before another attempt, after one produced nothing. Reading
+/// the index can mean fetching 3 MB with a 60 second timeout, so without a
+/// backoff an offline Library would start one fetch per card.
+const TITLES_BACKOFF: Duration = Duration::from_secs(60);
+
+/// The last table built, and when it may next be rebuilt. An empty table is a
+/// failed read rather than an answer, so it is retried sooner and the previous
+/// good table is kept in the meantime: offline, cards keep the art they had.
+struct TitlesCache {
+    titles: crate::library_match::Titles,
+    next_attempt: std::time::Instant,
+}
+
+static TITLES: std::sync::OnceLock<std::sync::Mutex<TitlesCache>> = std::sync::OnceLock::new();
+
+fn titles_cache() -> &'static std::sync::Mutex<TitlesCache> {
+    TITLES.get_or_init(|| {
+        std::sync::Mutex::new(TitlesCache {
+            titles: crate::library_match::Titles::new(),
+            // Build on first use rather than at startup.
+            next_attempt: std::time::Instant::now(),
+        })
+    })
+}
+
+/// Run `f` against the index title table, rebuilt at most once per TITLES_TTL.
+/// `catalog_cover` runs for every card and a library scan for every folder, so
+/// neither may re-read and re-parse the index each time.
+///
+/// A poisoned lock still yields the table: the data inside is sound, and losing
+/// art is worse than a stalled refresh.
+pub fn with_titles<T>(f: impl FnOnce(&crate::library_match::Titles) -> T) -> T {
+    let cache = titles_cache();
+    let mut guard = match cache.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if std::time::Instant::now() >= guard.next_attempt {
+        let built = titles_by_folder_name();
+        let gap = if built.is_empty() {
+            TITLES_BACKOFF
+        } else {
+            guard.titles = built;
+            TITLES_TTL
+        };
+        guard.next_attempt = std::time::Instant::now() + gap;
+    }
+    f(&guard.titles)
+}
+
+/// The Steam app id an installed folder name means. None when the index has no
+/// such title, or holds two that fold alike.
+pub fn app_id_for_folder(folder: &str) -> Option<u64> {
+    with_titles(|titles| titles.lookup(folder).map(|hit| hit.app_id))
+}
+
 /// Fetch bytes from a URL. Shared with the detail module.
 pub fn fetch(url: &str, max_bytes: u64, secs: u64) -> Result<Vec<u8>> {
     get_bytes(url, max_bytes, secs)
@@ -494,6 +572,12 @@ pub fn cover(app_id: u64, art: Art) -> Result<Option<String>> {
 
 /// Drop the cached index so the next read refetches. Covers are kept.
 pub fn refresh() -> Result<()> {
+    // The title table is built from the index, so it must go with it. Clearing
+    // it also drops the backoff, so the next read rebuilds straight away.
+    if let Ok(mut guard) = titles_cache().lock() {
+        guard.titles = crate::library_match::Titles::new();
+        guard.next_attempt = std::time::Instant::now();
+    }
     let path = cache_dir()?.join("index.json");
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| {

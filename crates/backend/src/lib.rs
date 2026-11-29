@@ -13,6 +13,7 @@ pub mod extract;
 pub mod install;
 pub mod installed;
 pub mod launch;
+pub mod library_match;
 pub mod onlinefix;
 pub mod runtimes;
 pub mod setup;

@@ -3,11 +3,11 @@
 //! store.steampowered.com/api/storesearch (public, no key).
 //!
 //! Only exact, case-insensitive name matches are accepted, so "Minecraft"
-//! never resolves to "Minecraft Dungeons". Results (including misses) are
-//! cached on disk; the network is touched at most once per title.
+//! never resolves to "Minecraft Dungeons". Hits are cached for good; a miss is
+//! retried after MISS_TTL so a listing that arrives later can still be found.
 
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -15,6 +15,32 @@ use crate::catalog::cache_dir;
 use crate::error::{Code, Error, Result};
 
 const SEARCH: &str = "https://store.steampowered.com/api/storesearch/";
+
+/// How long a "no match" answer is trusted. Steam adds games, and a folder name
+/// we misread once should be tried again, so a miss is not kept forever. A hit
+/// never expires: an appId does not change.
+const MISS_TTL: Duration = Duration::from_secs(60 * 60 * 24 * 7);
+
+/// The remembered answer for a title, when it still stands. `age` is how long
+/// ago the cache file was written; `None` when that cannot be told.
+///
+/// A hit is trusted forever. A miss, written as `0`, only until MISS_TTL has
+/// passed. A file we cannot date counts as stale, which costs one request
+/// rather than a permanent blank. Anything unparsable returns `None` too, so
+/// the caller refetches instead of reading garbage.
+fn cached_answer(text: &str, age: Option<Duration>) -> Option<Option<u64>> {
+    let text = text.trim();
+    if text == "0" {
+        return match age {
+            Some(age) if age < MISS_TTL => Some(None),
+            _ => None,
+        };
+    }
+    match text.parse::<u64>() {
+        Ok(id) if id != 0 => Some(Some(id)),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct SearchReply {
@@ -69,9 +95,17 @@ fn cache_file(title: &str) -> Result<PathBuf> {
     Ok(dir.join(format!("t{sum:016x}.id")))
 }
 
+/// How long ago a file was written, when the filesystem will say.
+fn age_of(path: &Path) -> Option<Duration> {
+    path.metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+}
+
 /// Resolve a title to an official Steam appId, or None when Steam has no
-/// exact match. Cached forever (both outcomes); a throttle surfaces as
-/// RateLimited so the caller can back off instead of hammering.
+/// exact match. A hit is cached for good; a miss is retried once it is older
+/// than MISS_TTL, so a throttle does not lock in a blank forever.
 pub fn resolve_title(title: &str) -> Result<Option<u64>> {
     let title = title.trim();
     if title.is_empty() {
@@ -79,16 +113,10 @@ pub fn resolve_title(title: &str) -> Result<Option<u64>> {
     }
     let path = cache_file(title)?;
     if let Ok(text) = std::fs::read_to_string(&path) {
-        let text = text.trim().to_string();
-        if text == "0" {
-            return Ok(None);
+        if let Some(answer) = cached_answer(&text, age_of(&path)) {
+            return Ok(answer);
         }
-        if let Ok(id) = text.parse::<u64>() {
-            if id != 0 {
-                return Ok(Some(id));
-            }
-        }
-        // Corrupt cache entry: fall through and refetch once.
+        // Expired miss, or an entry we cannot read: refetch once.
     }
 
     let encoded = percent_encoding::utf8_percent_encode(title, percent_encoding::NON_ALPHANUMERIC)
@@ -101,7 +129,6 @@ pub fn resolve_title(title: &str) -> Result<Option<u64>> {
     })?;
     let id = pick_app_id(title, &reply);
     let _ = std::fs::write(&path, id.unwrap_or(0).to_string());
-    let _ = SystemTime::now().duration_since(UNIX_EPOCH); // mtime is enough
     Ok(id)
 }
 
@@ -160,6 +187,31 @@ mod tests {
 
     fn reply(json: &str) -> SearchReply {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_fresh_miss_stands_and_a_stale_one_is_retried() {
+        let hour = Duration::from_secs(60 * 60);
+        // A miss younger than the window is still believed.
+        assert_eq!(cached_answer("0", Some(hour)), Some(None));
+        // The same miss past the window must be asked again, so a listing that
+        // appeared since, or a title we misread, can still get art.
+        assert_eq!(cached_answer("0", Some(hour * 24 * 8)), None);
+        // Exactly at the window counts as old.
+        assert_eq!(cached_answer("0", Some(MISS_TTL)), None);
+        // A file we cannot date is treated as old: one wasted request beats a
+        // permanent blank.
+        assert_eq!(cached_answer("0", None), None);
+    }
+
+    #[test]
+    fn a_hit_is_never_expired_and_garbage_refetches() {
+        let century = Duration::from_secs(60 * 60 * 24 * 365 * 100);
+        assert_eq!(cached_answer("1234", Some(century)), Some(Some(1234)));
+        assert_eq!(cached_answer(" 1234 ", None), Some(Some(1234)));
+        // Anything unreadable, including a 0 parsed as an id, refetches.
+        assert_eq!(cached_answer("not-a-number", None), None);
+        assert_eq!(cached_answer("", None), None);
     }
 
     #[test]
