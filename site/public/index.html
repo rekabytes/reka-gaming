@@ -65,12 +65,16 @@
         </div>
       </section>
 
-      <figure class="window" aria-label="The Reka Gaming Library">
+      <figure class="window">
         <div class="window-bar">
           <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-          <span class="window-title">Reka Gaming · Library</span>
+          <span class="window-title">Reka Gaming</span>
         </div>
-        <div class="window-body">
+        <!-- The real app. site.js swaps in the drawn version below if the
+             screenshot is missing. -->
+        <img id="shot" class="shot" src="/screenshots/home.webp" width="1582" height="889"
+          alt="The Reka Gaming home screen: a featured game, then rows of top and action games with their cover art and sizes" />
+        <div class="window-body mock" aria-hidden="true">
           <ul class="window-side">
             <li><svg><use href="#i-search" /></svg>Search</li>
             <li class="on"><svg><use href="#i-box" /></svg>Library</li>
@@ -145,18 +149,42 @@
         </div>
       </section>
 
-      <section class="section steps-row reveal" aria-label="How it works">
-        <div><span>1</span><h2>Find</h2><p>Pick a game in Search</p></div>
-        <div><span>2</span><h2>Download</h2><p>Reka unpacks it</p></div>
-        <div><span>3</span><h2>Play</h2><p>From your Library</p></div>
+      <section class="section reveal" aria-labelledby="how-title">
+        <p class="eyebrow" id="how-title">How it works</p>
+        <ol class="flow">
+          <li class="card">
+            <span class="flow-num">1</span>
+            <svg class="card-icon"><use href="#i-search" /></svg>
+            <h2>Find</h2>
+            <p>Search the catalogue and open a game to see its size and details.</p>
+          </li>
+          <li class="card">
+            <span class="flow-num">2</span>
+            <svg class="card-icon"><use href="#i-box" /></svg>
+            <h2>Download</h2>
+            <p>Reka fetches every part, joins them and unpacks the game.</p>
+          </li>
+          <li class="card">
+            <span class="flow-num">3</span>
+            <svg class="card-icon"><use href="#i-play" /></svg>
+            <h2>Play</h2>
+            <p>The game appears in your Library with its cover. Press Play.</p>
+          </li>
+        </ol>
       </section>
 
       <section id="install" class="section install reveal">
+        <div class="install-intro">
+          <p class="eyebrow eyebrow-left">Install help</p>
+          <h2>Your computer asks once</h2>
+          <p>Reka is not code-signed yet, so Windows or macOS warns the first time you open it. These steps get you past that.</p>
+        </div>
+
         <details class="card steps only-windows" open>
           <summary><h2>Installing on Windows</h2></summary>
           <ol>
             <li>Open the downloaded setup file.</li>
-            <li>If Windows SmartScreen stops it, choose <b>More info</b>, then <b>Run anyway</b>. The app is not code-signed yet.</li>
+            <li>If Windows SmartScreen stops it, choose <b>More info</b>, then <b>Run anyway</b>.</li>
             <li>Open Reka Gaming from the Start menu.</li>
           </ol>
         </details>
@@ -165,29 +193,46 @@
           <summary><h2>Installing on macOS</h2></summary>
           <ol>
             <li>Open the downloaded <code>.dmg</code> and drag Reka Gaming to Applications.</li>
-            <li>If macOS says the app is damaged or cannot be opened, run this once in Terminal, then open it again. The app is not notarized yet.</li>
+            <li>If macOS says the app is damaged or cannot be opened, run this once in Terminal, then open it again.</li>
           </ol>
           <div class="command">
             <pre><code id="mac-command">xattr -dr com.apple.quarantine "/Applications/Reka Gaming.app"</code></pre>
             <button id="copy-command" class="copy" type="button">Copy</button>
           </div>
         </details>
+
+        <div class="card steps only-other">
+          <h2>Installing</h2>
+          <p>Open this page on your Windows PC or Mac and the steps for it show here.</p>
+        </div>
       </section>
 
-      <section class="section closing reveal">
-        <h2>Ready when you are.</h2>
-        <a class="button only-known-inline js-download" href="#top" rel="noopener">
-          <svg class="os-icon only-windows-inline"><use href="#i-windows" /></svg>
-          <svg class="os-icon only-mac-inline"><use href="#i-apple" /></svg>
-          <span class="js-download-label">Download</span>
-        </a>
-        <p class="only-other notice">Open this page on your PC or Mac to download Reka Gaming.</p>
+      <section class="section reveal">
+        <div class="cta">
+          <div class="cta-text">
+            <h2>Ready when you are.</h2>
+            <p>Download Reka for free, then get a lifetime key for RM 58 on Discord or Telegram.</p>
+          </div>
+          <div class="cta-actions">
+            <a class="button only-known-inline js-download" href="#top" rel="noopener">
+              <svg class="os-icon only-windows-inline"><use href="#i-windows" /></svg>
+              <svg class="os-icon only-mac-inline"><use href="#i-apple" /></svg>
+              <span class="js-download-label">Download</span>
+            </a>
+            <a class="pill" href="#pricing">Get a key</a>
+          </div>
+        </div>
       </section>
     </main>
 
     <footer>
-      <a href="https://discord.gg/cQsJX5gbt" rel="noopener" target="_blank">Discord</a>
-      <a href="https://t.me/rekagaming_official" rel="noopener" target="_blank">Telegram</a>
+      <div class="footer-inner">
+        <span class="footer-brand"><img src="/icon.png" alt="" width="20" height="20" />Reka Gaming</span>
+        <nav class="footer-links" aria-label="Contact">
+          <a href="https://discord.gg/cQsJX5gbt" rel="noopener" target="_blank">Discord</a>
+          <a href="https://t.me/rekagaming_official" rel="noopener" target="_blank">Telegram</a>
+        </nav>
+      </div>
     </footer>
   </body>
 </html>

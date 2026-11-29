@@ -33,6 +33,15 @@ if (pick) {
     .catch(() => {});
 }
 
+// Show the drawn window when the screenshot is missing or fails to load. The
+// image may have failed before this module ran, so check both ways.
+const shot = document.getElementById("shot");
+if (shot) {
+  const drawn = () => shot.closest(".window")?.classList.add("no-shot");
+  if (shot.complete && shot.naturalWidth === 0) drawn();
+  else shot.addEventListener("error", drawn, { once: true });
+}
+
 // Copy the macOS Terminal command. A browser without clipboard access keeps
 // the command visible to select by hand.
 const copy = document.getElementById("copy-command");
