@@ -208,8 +208,6 @@ h1 {
   background: var(--surface);
   overflow: hidden;
   box-shadow: 0 40px 120px -40px rgba(91, 140, 255, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.02) inset;
-  transform: perspective(1600px) rotateX(6deg);
-  transform-origin: 50% 0;
 }
 
 .window-bar {
@@ -227,7 +225,8 @@ h1 {
   background: var(--bg);
 }
 
-.mock { display: none; }
+/* Two classes, so these beat `.window-body { display: grid }` below. */
+.window .mock { display: none; }
 .window.no-shot .shot { display: none; }
 .window.no-shot .mock { display: grid; }
 
@@ -488,7 +487,8 @@ code {
   background: var(--bg);
 }
 
-.command pre { flex: 1; margin: 0; overflow-x: auto; color: var(--text); }
+/* Wrap the command instead of scrolling it; it still copies as one line. */
+.command pre { flex: 1; margin: 0; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .copy {
   flex: none;
@@ -583,7 +583,6 @@ html[data-os="mac"] .only-mac-inline { display: inline-block; }
 @media (max-width: 767px) {
   .nav-links a:not(.nav-download) { display: none; }
   .hero { padding: 3.5rem 0 2rem; }
-  .window { transform: none; }
   .window-body { grid-template-columns: minmax(0, 1fr); }
   .window-side { display: none; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -599,5 +598,4 @@ html[data-os="mac"] .only-mac-inline { display: inline-block; }
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
   .js .reveal { opacity: 1; transform: none; }
-  .window { transform: none; }
 }
