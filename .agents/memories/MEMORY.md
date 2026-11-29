@@ -1126,3 +1126,35 @@ exist again. Kept for the reasoning only.
 - Going live needs `SELLER_URL_KEY` in `admin.env` on rkb (16+ characters,
   different from ADMIN_URL_KEY). Until it is set, the seller page is 404 but
   the Sellers admin page works.
+
+## Library art: how a folder becomes an appId (2026-11-29)
+
+- Issue #15 fix. Search cards carry `steamAppId` from the index, Library items
+  often do not, so `catalog_cover` fell straight to Steam store search, which
+  accepts only an exact name match and cached its `0` miss forever.
+- `crates/backend/src/library_match.rs` owns folder-to-index matching: `fold`
+  (punctuation to `_`, bracketed groups dropped) then `fold_bare`, which also
+  drops packer tags, `v1.2.3`, `Build 123`. Two keys per title, exact and bare.
+- Art may come from a stripped name match, but `catalogId` (the link to the game
+  page) only from an exact title match. A packer name must never open a wrong
+  game's page.
+- Ambiguity answers with nothing. Verified against the live index cache on
+  2026-11-29: 5,024 rows carry an appId, 3,014 of them hold bracketed text, and
+  30,144 decorated lookups returned 0 wrong games. Three folded keys are shared
+  by two different games (`final_fantasy_iii`, `final_fantasy_iv`,
+  `mr_president`: originals plus remasters) and are retired on purpose.
+- A folder named `[Title] [Online Fix]` stays unmatched. The whole title sits in
+  brackets, so group-stripping erases it. Measured: a bracket-recovery fallback
+  added 0 correct answers on the real index, so it buys risk and nothing else.
+- Do: put the cheap local lookup first and the network one behind a `match`, not
+  `Option::or`. Trap: `a.or(network_call()?)` reads like a fallback but Rust
+  evaluates the argument eagerly, so the call happens on every card. Why: the
+  point of the index lookup is to stop per-card Steam requests. Fix: `match a {
+  Some(id) => id, None => network()? }`.
+- `catalog::with_titles` caches the built table for 10 minutes and backs off 60
+  seconds after an empty build, so an offline Library cannot start one 3 MB
+  index fetch per card. `catalog_refresh` clears it. Reach for this instead of
+  calling `titles_by_folder_name` per item.
+- The issue text named `frontend/src/ipc.js` for the cover queue. The file is
+  `frontend/src/lib/covers.js`. Other issues in the #14 map may carry the same
+  kind of stale path, so read the file before editing from an issue.
