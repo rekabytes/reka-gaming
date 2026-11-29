@@ -158,7 +158,9 @@ the two `REKA_AUTH_` variables, sign-in is off and `GET /v1/auth` says so.
 
 The desktop app talks to `http://127.0.0.1:50100`. For a release build, set
 `REKA_API_URL` when building, for example
-`REKA_API_URL=https://api.example.com cargo tauri build`. The same variable at
+`REKA_API_URL=https://api.example.com cargo tauri build`. `release.yml` sets it
+in its top-level `env`, and the build fails if the address is missing from the
+app. The same variable at
 run time overrides it.
 
 ## Host it on your own server
@@ -226,7 +228,6 @@ Without that variable they are skipped, as they are in CI.
   `reka-gaming` client is not registered there yet.
 - The tests do not cover the issuer half (redeeming the code and checking the
   ID token). Rooxcode tests that half with a mock issuer that signs tokens.
-- The server is not deployed, and the release build has no `REKA_API_URL`.
 - The image is built for linux/amd64 only. An arm64 server needs a
   `linux/arm64` entry in the image job's `platforms`.
 - The Windows browser launch (`rundll32 url.dll,FileProtocolHandler`) has not

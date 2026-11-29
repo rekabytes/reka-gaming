@@ -137,8 +137,9 @@ Once the app can sign in against your issuer, set
 `REKA_ACTIVATION_REQUIRED=true` in `crates/api/.env` and run the `up -d`
 command again. The app then locks until each user redeems a key.
 
-The app reaches the API at the address built into it with `REKA_API_URL`. A
-release build needs your API domain there. See `docs/accounts.md`.
+The app reaches the API at the address built into it with `REKA_API_URL`.
+`release.yml` sets it at the top of the file. Change it there when the API
+domain changes, then make a new release.
 
 ## Upgrades and backups
 

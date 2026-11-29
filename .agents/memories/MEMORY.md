@@ -914,3 +914,29 @@ get a token from our own API), then handle 1..N files per link.
   stack with locally built arm64 images. The amd64 images only build in CI.
 - Gotcha: `npm install` in a new frontend folder must run for real (not a
   copied node_modules) so package-lock.json exists for `npm ci` in Docker.
+
+## Production on rkb (2026-11-29)
+
+- The user's home server is `rkb` (`ssh rkb`, user rekabytes, docker group,
+  no sudo for me). It runs Coolify for other projects, but Reka is NOT in
+  Coolify: the user chose plain compose plus a Cloudflare tunnel, like RO3.
+- Stack: `/mnt/storage/reka-gaming/compose.yaml` (project `reka-gaming`):
+  postgres:17-alpine, reka-api on `10.0.0.1:50100`, reka-admin on
+  `10.0.0.1:50105`. 10.0.0.1 is docker0, which the bridge-network cloudflared
+  containers reach, the same pattern as `ro3-download` (10.0.0.1:5390).
+- Secrets: `.env` (REKA_VERSION, POSTGRES_PASSWORD), `api.env`, `admin.env`,
+  and `admin-login.txt` (admin URL with key, username, password), all 0600,
+  generated on rkb. Never print them; tell the user to `cat` them.
+- api.env: issuer https://auth.reka-bytes.my/api/auth, client `reka-gaming`
+  (already registered with loopback 50102-50104), ENV=production, activation
+  off until the desktop build has REKA_API_URL.
+- Public hostnames (Cloudflare Zero Trust, the user adds them in the
+  dashboard; tunnel routes are not on rkb): api-rkb.submini.art ->
+  http://10.0.0.1:50100, ad-game.submini.art -> http://10.0.0.1:50105.
+  submini.art is on Cloudflare nameservers.
+- GHCR packages reka-api and reka-admin are public; rkb pulls without login.
+- Upgrade: edit REKA_VERSION in /mnt/storage/reka-gaming/.env, then
+  `docker compose pull && docker compose up -d` in that folder.
+- From v0.1.4, release.yml compiles `REKA_API_URL=https://api-rkb.submini.art`
+  into the desktop app (top-level env) and greps the built app for it. Turn on
+  REKA_ACTIVATION_REQUIRED on rkb only after users have v0.1.4 or later.

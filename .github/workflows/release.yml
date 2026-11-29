@@ -45,6 +45,9 @@ env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: 1.99.1
   TAURI_CLI_VERSION: 2.12.6
+  # The production API the desktop app talks to, compiled into the app by
+  # crates/backend/src/account.rs. Dev builds without it use 127.0.0.1:50100.
+  REKA_API_URL: https://api-rkb.submini.art
 
 jobs:
   verify:
@@ -113,10 +116,14 @@ jobs:
         run: cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
       - name: Build the app
         run: |
+          [[ "$REKA_API_URL" == https://* ]] || { echo "::error::REKA_API_URL must be an https URL."; exit 1; }
           (cd crates/desktop/frontend && npm ci)
           # beforeBuildCommand in tauri.conf.json builds the frontend.
           cd crates/desktop
           cargo tauri build --ci --target universal-apple-darwin --bundles dmg
+          # Fail if the API address did not make it into the binary.
+          grep -rqF "$REKA_API_URL" "../../target/universal-apple-darwin/release/bundle/macos" \
+            || { echo "::error::The built app does not contain $REKA_API_URL."; exit 1; }
       - name: Name the file and record its digest
         id: receipt
         shell: bash
@@ -162,9 +169,12 @@ jobs:
       - name: Build the app
         shell: bash
         run: |
+          [[ "$REKA_API_URL" == https://* ]] || { echo "::error::REKA_API_URL must be an https URL."; exit 1; }
           (cd crates/desktop/frontend && npm ci)
           cd crates/desktop
           cargo tauri build --ci --bundles nsis,msi
+          grep -qF "$REKA_API_URL" ../../target/release/reka-desktop.exe \
+            || { echo "::error::The built app does not contain $REKA_API_URL."; exit 1; }
       - name: Name the files and record their digests
         id: receipt
         shell: bash
