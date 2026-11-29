@@ -39,7 +39,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REKA_UPDATER_PUBKEY_NOT_SET",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc4MTEwMjk1N0E3RkVBRDQKUldUVTZuOTZsUUlSZUNuUFp2RXZ0MHhnYkc0MTQ1YWV1NE1sNTlKUGdFL3dQY2ZBaS9iUHpaZGMK",
       "endpoints": [
         "https://github.com/rekabytes/reka-gaming/releases/latest/download/latest.json"
       ]
