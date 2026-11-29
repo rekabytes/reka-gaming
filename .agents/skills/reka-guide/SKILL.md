@@ -84,8 +84,9 @@ Modelled on Hibiscus' release-desktop.yml. To release:
 
        git tag v0.1.1 && git push origin v0.1.1
 
-4. When the run finishes, open the draft release on GitHub, check the files, and
-   publish it.
+4. Wait for the run. It publishes the release with the files attached. Do not
+   use "Draft a new release" on GitHub: that makes a second, empty release on
+   the same tag.
 
 release.yml stops before building when the tag is not vX.Y.Z, when it does not
 match both versions, or when the commit is not on main. Each OS builds in its own
@@ -93,8 +94,10 @@ job: macos-15 makes the universal .dmg, and windows-latest makes the setup .exe
 and the .msi. Each job writes its files under fixed names
 (reka-gaming-<target>...) with a SHA-256 receipt. The provenance job checks the
 receipts, signs the files with actions/attest, and writes SHA256SUMS. The publish
-job creates a draft release with a download table, or adds files to an existing
-draft. It refuses a release that is already published.
+job publishes the release with a download table. If a release already exists on
+the tag with no files (made by hand), it fills and publishes that one. It stops
+when the tag has two releases, or when the release is published and already has
+files.
 
 A manual run builds whatever branch it starts from, keeps the files as run
 artifacts for 5 days, and publishes nothing. It uses the built-in GITHUB_TOKEN;

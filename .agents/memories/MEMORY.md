@@ -808,3 +808,15 @@ get a token from our own API), then handle 1..N files per link.
   and maps to `Code::Cancelled`. The user opts in from Account (Windows only). The
   frontend remembers the excluded folder in localStorage `reka.excludedFolder`.
   It has not been run on Windows.
+
+## Releases publish themselves (2026-11-29)
+
+- v0.1.1 first went out as a draft. Publishing it by hand went wrong: "Draft a
+  new release" on the existing tag made a second, empty published release while
+  the draft with the files stayed hidden. The empty one was deleted and the
+  draft published by ID.
+- release.yml now publishes the release itself (`--latest`, no draft). An empty
+  release on the tag is filled and published. Two releases on one tag, or a
+  published release that already has files, stop the job with an error.
+- `gh release view TAG` and `gh release delete TAG` are ambiguous when a tag has
+  two releases. Use the release ID from `gh api repos/OWNER/REPO/releases`.

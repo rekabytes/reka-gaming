@@ -1,5 +1,5 @@
 # Builds the desktop app for macOS and Windows on a version tag and puts the
-# installers in a draft GitHub release. Modelled on Hibiscus'
+# installers in a published GitHub release. Modelled on Hibiscus'
 # release-desktop.yml.
 #
 #   git tag v0.1.1 && git push origin v0.1.1
@@ -8,8 +8,10 @@
 # crates/desktop/tauri.conf.json and Cargo.toml, and point at a commit that is
 # on main. Anything else stops the run before it builds.
 #
-# The release is created as a draft. Check the files, then publish it on
-# GitHub. The workflow never adds files to a release that is already published.
+# The workflow publishes the release itself, so there is nothing to do on the
+# Releases page. Do not make a release there by hand. If one already exists on
+# the tag with no files, the workflow fills and publishes it. It never touches a
+# published release that already has files.
 #
 # A manual run (workflow_dispatch) builds the branch it starts from and keeps
 # the installers as run artifacts for 5 days. It publishes nothing.
@@ -248,7 +250,7 @@ jobs:
         with:
           name: release
           path: dist
-      - name: Put the files in a draft release
+      - name: Publish the release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -258,11 +260,28 @@ jobs:
           shopt -s nullglob dotglob
           files=(dist/*)
           test "${#files[@]}" -eq 5
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            # Never add files to a release that is already published.
-            draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)
-            test "$draft" = true || { echo "::error::$RELEASE_TAG is already published; no files were added."; exit 1; }
+          # A release someone made on this tag by hand, draft or published.
+          # Fill it when it has no files yet; never touch one that already has
+          # files, so a rerun cannot replace installers people downloaded.
+          existing=$(gh api "repos/$GH_REPO/releases?per_page=100" \
+            --jq "[.[] | select(.tag_name == \"$RELEASE_TAG\")]")
+          count=$(jq length <<<"$existing")
+          if [ "$count" -gt 1 ]; then
+            echo "::error::$RELEASE_TAG has $count releases. Delete the extra ones on GitHub, then rerun this job."
+            exit 1
+          fi
+          if [ "$count" -eq 1 ]; then
+            id=$(jq '.[0].id' <<<"$existing")
+            assets=$(jq '.[0].assets | length' <<<"$existing")
+            draft=$(jq '.[0].draft' <<<"$existing")
+            if [ "$assets" -gt 0 ] && [ "$draft" != true ]; then
+              echo "::error::$RELEASE_TAG is already published with files; no files were added."
+              exit 1
+            fi
             gh release upload "$RELEASE_TAG" dist/* --clobber
+            gh api -X PATCH "repos/$GH_REPO/releases/$id" \
+              -F draft=false -f make_latest=true \
+              -f name="Reka Gaming $RELEASE_TAG" >/dev/null
             exit 0
           fi
           # A download guide above GitHub's generated notes. Written outside
@@ -291,4 +310,4 @@ jobs:
           \`SHA256SUMS\` holds the checksums, and \`reka-gaming-provenance.sigstore.json\` is the signed build provenance. Check a file with \`gh attestation verify FILE --repo $GH_REPO\`.
 
           NOTES
-          gh release create "$RELEASE_TAG" dist/* --draft --verify-tag --notes-file "$notes" --generate-notes --title "Reka Gaming $RELEASE_TAG"
+          gh release create "$RELEASE_TAG" dist/* --latest --verify-tag --notes-file "$notes" --generate-notes --title "Reka Gaming $RELEASE_TAG"
