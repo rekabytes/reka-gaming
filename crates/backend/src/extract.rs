@@ -1,15 +1,26 @@
 //! Auto-extraction for finished downloads: zip and rar, in-process.
 //!
+//! Entry handling follows Ascendara's downloader
+//! (`binaries/AscendaraDownloader/src/util.rs` `clean_member_name` and
+//! `member_path`, and `archive.rs`):
+//!   * `\` and `/` both separate folders. A name is refused if it is empty,
+//!     absolute, has a drive letter, or has a part that is empty, `.`, `..`,
+//!     ends in a space or a dot, holds a control character or `:<>"|?*`, or is
+//!     a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9...).
+//!   * Nothing is written through a symlink or reparse point in the folder.
+//!   * Folders, links, RAR parts continued from an earlier volume, `.url`
+//!     shortcuts and `_CommonRedist` are skipped.
+//!   * RAR archives open with SteamRIP's password, `steamrip.com`.
+//!   * Each extracted RAR file must be its stated size.
+//!
 //! Rules that keep the user's data safe:
-//!   * Entry names are validated before anything is written. `..`, absolute
-//!     paths and drive letters are rejected, never "sanitised".
 //!   * The archive is deleted only after EVERY entry extracted successfully.
 //!   * Extraction goes into the download's own folder, beside where the
 //!     archive landed, so nothing escapes the game's directory.
 
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::error::{Code, Error, Result};
@@ -45,23 +56,102 @@ fn sniff_bytes(head: &[u8]) -> Option<Kind> {
     None
 }
 
-/// A relative, traversal-free entry path, or None to refuse the entry.
-fn safe_entry_path(name: &Path) -> Option<PathBuf> {
-    let text = name.to_string_lossy();
-    // Windows separators and drive letters are never legitimate entry names
-    // on the platforms Reka ships; refuse them rather than reinterpret.
-    if text.contains('\\') || text.contains(':') {
+/// The password SteamRIP puts on its archives. Ascendara opens every RAR
+/// with it; an archive without a password ignores it.
+pub const PASSWORD: &str = "steamrip.com";
+
+const RESERVED: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+
+/// Normalize an archive member name to forward slashes and refuse anything
+/// that could escape the destination or that Windows cannot create.
+/// Ported from Ascendara's `clean_member_name`.
+fn clean_member_name(name: &str) -> Option<String> {
+    let normalized = name.replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.as_bytes().get(1) == Some(&b':') {
         return None;
     }
-    let mut out = PathBuf::new();
-    for comp in name.components() {
-        match comp {
-            Component::Normal(part) => out.push(part),
-            Component::CurDir => {}
-            _ => return None, // ParentDir, RootDir, Prefix: refuse.
+    for part in trimmed.split('/') {
+        let base = part.split('.').next().unwrap_or("").to_ascii_uppercase();
+        let device = RESERVED.contains(&base.as_str())
+            || ((base.starts_with("COM") || base.starts_with("LPT"))
+                && base.len() == 4
+                && base.as_bytes()[3].is_ascii_digit()
+                && base.as_bytes()[3] != b'0');
+        if part.is_empty()
+            || part == "."
+            || part == ".."
+            || part.ends_with(' ')
+            || part.ends_with('.')
+            || part
+                .chars()
+                .any(|c| (c as u32) < 32 || ":<>\"|?*".contains(c))
+            || device
+        {
+            return None;
         }
     }
-    (!out.as_os_str().is_empty()).then_some(out)
+    Some(trimmed.to_string())
+}
+
+/// Join a cleaned member name onto `root`, refusing to write through a
+/// symlink or reparse point inside it. Ported from Ascendara's `member_path`.
+fn member_path(root: &Path, clean: &str, archive: &Path) -> Result<PathBuf> {
+    let mut target = root.to_path_buf();
+    for part in clean.split('/') {
+        target.push(part);
+    }
+    let mut current = target.clone();
+    while current != root && current.starts_with(root) {
+        if let Ok(meta) = fs::symlink_metadata(&current) {
+            if meta.file_type().is_symlink() || is_reparse_point(&meta) {
+                return Err(archive_error(
+                    "The archive would write through a link and was not extracted.",
+                    archive,
+                    current.display(),
+                ));
+            }
+        }
+        if !current.pop() {
+            break;
+        }
+    }
+    Ok(target)
+}
+
+#[cfg(windows)]
+fn is_reparse_point(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    meta.file_attributes() & 0x400 != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_meta: &fs::Metadata) -> bool {
+    false
+}
+
+/// Files left out of every game, as Ascendara does: web shortcuts and the
+/// shared redistributables folder (Reka installs runtimes itself).
+fn wanted_member(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    !lower.ends_with(".url") && !lower.contains("_commonredist")
+}
+
+/// RAR stores Unix modes for archives made on Unix and Windows attributes
+/// otherwise. From Ascendara's `rar_link`.
+fn rar_link(attributes: u32) -> bool {
+    if attributes & 0xF000 == 0xA000 && attributes & 0x8000 != 0 {
+        return true;
+    }
+    attributes & 0x8000 == 0 && attributes & 0x400 != 0
+}
+
+fn unsafe_name(archive: &Path, name: &str) -> Error {
+    archive_error(
+        "The archive contains an unsafe path and was not extracted.",
+        archive,
+        name,
+    )
 }
 
 fn cancelled_extract(path: &Path) -> Error {
@@ -142,41 +232,38 @@ fn extract_zip(
         if cancel.load(Ordering::Relaxed) {
             return Err(cancelled_extract(archive));
         }
-        let mut entry = zip
-            .by_index(i)
-            .map_err(|e| archive_error("A zip entry could not be read.", archive, e))?;
-        let name = entry
-            .name()
-            .map(|n| PathBuf::from(n.as_ref()))
-            .map_err(|e| archive_error("A zip entry name is not valid text.", archive, e))?;
-        let Some(rel) = safe_entry_path(&name) else {
-            return Err(archive_error(
-                "The archive contains an unsafe path and was not extracted.",
-                archive,
-                name.display(),
-            ));
+        let (name, is_dir, is_link) = {
+            let raw = zip
+                .by_index_raw(i)
+                .map_err(|e| archive_error("A zip entry could not be read.", archive, e))?;
+            let name = raw
+                .name()
+                .map(|n| n.to_string())
+                .map_err(|e| archive_error("A zip entry name is not valid text.", archive, e))?;
+            (name, raw.is_dir(), raw.is_symlink())
         };
-        let target = dest.join(&rel);
-        if entry.is_dir() {
-            fs::create_dir_all(&target).map_err(|e| {
-                archive_error("Could not create a folder from the archive.", &target, e)
-            })?;
-        } else {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|e| {
-                    archive_error("Could not create a folder from the archive.", parent, e)
-                })?;
-            }
-            let mut out = File::create(&target)
-                .map_err(|e| archive_error("Could not write an extracted file.", &target, e))?;
-            io::copy(&mut entry, &mut out)
-                .map_err(|e| archive_error("An entry stopped while extracting.", &target, e))?;
-            written += 1;
-        }
         progress(ExtractProgress {
             done: (i + 1) as u64,
             total,
         });
+        if is_dir || !wanted_member(&name) || is_link {
+            continue;
+        }
+        let clean = clean_member_name(&name).ok_or_else(|| unsafe_name(archive, &name))?;
+        let target = member_path(dest, &clean, archive)?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| {
+                archive_error("Could not create a folder from the archive.", parent, e)
+            })?;
+        }
+        let mut entry = zip
+            .by_index(i)
+            .map_err(|e| archive_error("A zip entry could not be read.", archive, e))?;
+        let mut out = File::create(&target)
+            .map_err(|e| archive_error("Could not write an extracted file.", &target, e))?;
+        io::copy(&mut entry, &mut out)
+            .map_err(|e| archive_error("An entry stopped while extracting.", &target, e))?;
+        written += 1;
     }
     Ok(written)
 }
@@ -189,7 +276,7 @@ fn extract_rar(
 ) -> Result<u64> {
     // Count entries first so progress has a real total.
     let total = {
-        let listing = unrar::Archive::new(archive)
+        let listing = unrar::Archive::with_password(archive, PASSWORD.as_bytes())
             .open_for_listing()
             .map_err(|e| {
                 archive_error(
@@ -207,7 +294,7 @@ fn extract_rar(
         }
         n
     };
-    let mut cursor = unrar::Archive::new(archive)
+    let mut cursor = unrar::Archive::with_password(archive, PASSWORD.as_bytes())
         .open_for_processing()
         .map_err(|e| {
             archive_error(
@@ -226,19 +313,14 @@ fn extract_rar(
             archive_error("A rar entry could not be read.", archive, format!("{e:?}"))
         })?;
         let Some(entry) = header else { break };
-        let name = entry.entry().filename.clone();
-        let Some(rel) = safe_entry_path(&name) else {
-            return Err(archive_error(
-                "The archive contains an unsafe path and was not extracted.",
-                archive,
-                name.display(),
-            ));
-        };
-        let target = dest.join(&rel);
-        cursor = if entry.entry().is_directory() {
-            fs::create_dir_all(&target).map_err(|e| {
-                archive_error("Could not create a folder from the archive.", &target, e)
-            })?;
+        let name = entry.entry().filename.to_string_lossy().replace('\\', "/");
+        let size = entry.entry().unpacked_size;
+        let attributes = entry.entry().file_attr;
+        let skip = entry.entry().is_directory()
+            || entry.entry().is_split_before()
+            || !wanted_member(&name)
+            || rar_link(attributes);
+        cursor = if skip {
             entry.skip().map_err(|e| {
                 archive_error(
                     "A rar entry could not be skipped.",
@@ -247,11 +329,14 @@ fn extract_rar(
                 )
             })?
         } else {
+            let clean = clean_member_name(&name).ok_or_else(|| unsafe_name(archive, &name))?;
+            let target = member_path(dest, &clean, archive)?;
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|e| {
                     archive_error("Could not create a folder from the archive.", parent, e)
                 })?;
             }
+            // UnRAR writes the file and checks its CRC across volumes.
             let next = entry.extract_to(&target).map_err(|e| {
                 archive_error(
                     "An entry stopped while extracting.",
@@ -259,6 +344,14 @@ fn extract_rar(
                     format!("{e:?}"),
                 )
             })?;
+            let on_disk = fs::metadata(&target).map(|m| m.len()).unwrap_or(u64::MAX);
+            if on_disk != size {
+                return Err(archive_error(
+                    "An extracted file is the wrong size. The archive may be damaged.",
+                    &target,
+                    format!("expected {size} bytes, wrote {on_disk}"),
+                ));
+            }
             written += 1;
             next
         };
@@ -348,22 +441,97 @@ mod tests {
     }
 
     #[test]
-    fn unsafe_entry_paths_are_refused() {
-        for bad in ["../evil.txt", "/etc/passwd", "a/../../b", "C:\\x"] {
-            assert!(
-                safe_entry_path(Path::new(bad)).is_none(),
-                "{bad} must be refused"
-            );
+    fn member_names_follow_ascendara() {
+        // Ascendara's own cases (util.rs, tests::member_names).
+        assert!(clean_member_name("Game/bin/game.exe").is_some());
+        assert_eq!(
+            clean_member_name("Game\\data\\a.pak").unwrap(),
+            "Game/data/a.pak"
+        );
+        assert!(clean_member_name("../evil.exe").is_none());
+        assert!(clean_member_name("/abs").is_none());
+        assert!(clean_member_name("C:/x").is_none());
+        assert!(clean_member_name("dir/CON.txt").is_none());
+        assert!(clean_member_name("dir/COM1").is_none());
+        assert!(clean_member_name("dir/COM0").is_some());
+        assert!(clean_member_name("trailing./a").is_none());
+    }
+
+    #[test]
+    fn windows_entry_names_are_accepted_and_traversal_is_not() {
+        // unrar on Windows reports names like this; refusing them broke every
+        // RAR download on Windows with "unsafe path".
+        assert_eq!(
+            clean_member_name("MECCHA CHAMELEON\\bin\\game.exe").unwrap(),
+            "MECCHA CHAMELEON/bin/game.exe"
+        );
+        assert_eq!(clean_member_name("Game/").unwrap(), "Game");
+        for bad in [
+            "..\\evil.txt",
+            "Game\\..\\..\\evil.dll",
+            "\\Windows\\System32\\evil.dll",
+            "save.dat:hidden",
+            "a//b",
+            "./ok.txt",
+            "name ",
+            "bad|pipe",
+            "",
+        ] {
+            assert!(clean_member_name(bad).is_none(), "{bad:?} must be refused");
         }
+    }
+
+    #[test]
+    fn shortcuts_redistributables_and_links_are_skipped() {
+        assert!(!wanted_member("Game/Visit website.url"));
+        assert!(!wanted_member(
+            "Game/_CommonRedist/vcredist/vc_redist.x64.exe"
+        ));
+        assert!(wanted_member("Game/bin/game.exe"));
+        // A Unix symlink mode, and a Windows reparse-point attribute.
+        assert!(rar_link(0xA1FF | 0x8000));
+        assert!(rar_link(0x400));
+        assert!(!rar_link(0x20));
+    }
+
+    #[test]
+    fn a_link_inside_the_folder_is_not_written_through() {
+        let dir = tmp_dir("member-link");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let dest = dir.join("game");
+        std::fs::create_dir_all(&dest).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, dest.join("data")).unwrap();
+        #[cfg(unix)]
+        assert!(member_path(&dest, "data/x.bin", &dir.join("a.zip")).is_err());
         assert_eq!(
-            safe_entry_path(Path::new("Game/data.bin")).unwrap(),
-            PathBuf::from("Game/data.bin")
+            member_path(&dest, "bin/game.exe", &dir.join("a.zip")).unwrap(),
+            dest.join("bin").join("game.exe")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_zip_with_windows_separators_extracts_into_folders() {
+        let dir = tmp_dir("winsep");
+        let zip = dir.join("game.zip");
+        make_zip(
+            &zip,
+            &[("Game\\bin\\game.exe", b"exe"), ("Game\\readme.txt", b"hi")],
+        );
+        let dest = dir.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        extract_zip(&zip, &dest, &never(), &|_| {}).unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("Game").join("bin").join("game.exe")).unwrap(),
+            b"exe"
         );
         assert_eq!(
-            safe_entry_path(Path::new("./ok.txt")).unwrap(),
-            PathBuf::from("ok.txt")
+            std::fs::read(dest.join("Game").join("readme.txt")).unwrap(),
+            b"hi"
         );
-        assert!(safe_entry_path(Path::new("")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

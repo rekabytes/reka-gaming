@@ -136,7 +136,19 @@ and the folder.
 
 ## Extraction
 
-`finish` unpacks every zip and rar file into the game folder. For a split RAR
+`finish` unpacks every zip and rar file into the game folder.
+
+Entry handling copies Ascendara's downloader (`util.rs` `clean_member_name`
+and `member_path`, `archive.rs`). Both `\` and `/` separate folders, because
+unrar on Windows reports names like `Game\bin\game.exe`. Before 2026-11-29
+Reka refused `\`, so every RAR failed on Windows with "The archive contains an
+unsafe path". A name is still refused when it is absolute, has a drive letter,
+or has a part that is empty, `.` or `..`, ends in a space or a dot, holds a
+control character or `:<>"|?*`, or is a Windows device name such as `CON` or
+`COM1`. Nothing is written through a link inside the game folder. Folders,
+links, `.url` shortcuts and `_CommonRedist` are skipped. RAR archives open
+with SteamRIP's password, `steamrip.com`, and each extracted file must be its
+stated size. For a split RAR
 set such as `game.part1.rar` and `game.part2.rar`, it extracts only the first
 volume, and unrar reads the rest. `extract::is_later_volume` decides which
 volume comes first. Reka deletes the archive parts only after every entry
