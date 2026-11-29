@@ -1,7 +1,7 @@
 <script>
   // Page switcher and the console frame. No feature markup here.
   import { route, link, go } from "./lib/router.svelte.js";
-  import { api } from "./lib/api.js";
+  import { api, isSellerPath } from "./lib/api.js";
   import Login from "./features/login/Login.svelte";
   import Keys from "./features/keys/Keys.svelte";
   import KeyDetail from "./features/keys/KeyDetail.svelte";
@@ -45,7 +45,7 @@
     <h1>Signed out</h1>
     <p class="dim">Open your seller link to sign in again.</p>
   </main>
-{:else if route.path.startsWith("/seller")}
+{:else if isSellerPath(route.path)}
   <SellerHome />
 {:else if route.path === "/login"}
   <Login />

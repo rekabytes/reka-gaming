@@ -1,7 +1,7 @@
 // Error shaping and the create-form check.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { toError, signedOut } from "../src/lib/api.js";
+import { toError, signedOut, isSellerPath } from "../src/lib/api.js";
 import { validateCreate, validateReason, alertText, who, expiry } from "../src/lib/format.js";
 
 test("a server failure keeps its message and next step", () => {
@@ -82,4 +82,13 @@ test("a seller's limit reads plainly", async () => {
   assert.equal(limitText({ free: false, balance: 3, monthly_cap: null, made_this_month: 0 }), "3 keys paid for");
   assert.equal(limitText({ free: true, balance: 0, monthly_cap: 20, made_this_month: 4 }), "4 of 20 made this month");
   assert.equal(limitText({ free: true, balance: 0, monthly_cap: null, made_this_month: 4 }), "No limit");
+});
+
+test("the admin's Sellers page is not the seller side (issue #17)", () => {
+  assert.equal(isSellerPath("/sellers"), false);
+  assert.equal(isSellerPath("/sellers/12"), false);
+  assert.equal(isSellerPath("/keys"), false);
+  assert.equal(isSellerPath("/seller"), true);
+  assert.equal(isSellerPath("/seller/login"), true);
+  assert.equal(isSellerPath("/seller/signed-out"), true);
 });

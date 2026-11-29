@@ -36,6 +36,15 @@ export function api(path, options) {
   return request(ADMIN + path, options);
 }
 
+/**
+ * True for a page on the seller side: `/seller` and anything under
+ * `/seller/`. An exact match, not a prefix: the admin's own Sellers page is
+ * `/sellers`, and a prefix check sent it to the seller home (issue #17).
+ */
+export function isSellerPath(path) {
+  return path === "/seller" || path.startsWith("/seller/");
+}
+
 /** A call to the seller page's API. */
 export function sellerApi(path, options) {
   return request(SELLER + path, options);
