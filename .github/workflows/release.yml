@@ -13,9 +13,10 @@
 # the tag with no files, the workflow fills and publishes it. It never touches a
 # published release that already has files.
 #
-# The same tag also builds the reka-api Docker image and pushes it to
-# ghcr.io/<owner>/reka-api as X.Y.Z, X.Y and latest, after the API's Postgres
-# tests pass. The release is published only when the image is pushed.
+# The same tag also builds the reka-api and reka-admin Docker images and
+# pushes them to ghcr.io/<owner>/reka-{api,admin} as X.Y.Z, X.Y and latest,
+# after the API's Postgres tests pass. The release is published only when
+# both images are pushed.
 #
 # A manual run (workflow_dispatch) builds the branch it starts from and keeps
 # the installers as run artifacts for 5 days. It also builds the image without
@@ -216,19 +217,28 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: Test the API against Postgres
-        run: cargo test -p reka-api --locked
+        run: cargo test -p reka-api -p reka-admin --locked
 
   image:
-    # The reka-api Docker image, for self-hosting. Modelled on Rooxcode's
-    # release.yml. A manual run builds it without pushing.
+    # The reka-api and reka-admin Docker images, for self-hosting. Modelled on
+    # Rooxcode's release.yml build matrix. A manual run builds without pushing.
+    name: ${{ matrix.service }} image
     needs: [verify, api-test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api
+            dockerfile: crates/api/Dockerfile
+            title: Reka Gaming API
+          - service: admin
+            dockerfile: crates/admin/Dockerfile
+            title: Reka Gaming admin
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
       contents: read
       packages: write
-    outputs:
-      image: ${{ steps.name.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -241,7 +251,7 @@ jobs:
       - name: Image name
         id: name
         shell: bash
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/reka-api" >> "$GITHUB_OUTPUT"
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/reka-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Log in to GHCR
         if: github.event_name == 'push'
@@ -261,20 +271,20 @@ jobs:
             type=raw,value=latest,enable=${{ github.event_name == 'push' }}
             type=sha,enable=${{ github.event_name != 'push' }}
           labels: |
-            org.opencontainers.image.title=Reka Gaming API
+            org.opencontainers.image.title=${{ matrix.title }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.verify.outputs.source_commit }}
       - name: Build and push
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
-          file: crates/api/Dockerfile
+          file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=reka-api
-          cache-to: type=gha,mode=max,scope=reka-api
+          cache-from: type=gha,scope=reka-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=reka-${{ matrix.service }}
           provenance: false
 
   provenance:
@@ -354,7 +364,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          API_IMAGE: ${{ needs.image.outputs.image }}
+          OWNER: ${{ github.repository_owner }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
           shopt -s nullglob dotglob
@@ -397,9 +407,9 @@ jobs:
           | **Windows** (10 and 11, x64) | [reka-gaming-x86_64-pc-windows-msvc-setup.exe]($base/reka-gaming-x86_64-pc-windows-msvc-setup.exe) |
           | **Windows** (10 and 11, x64, MSI) | [reka-gaming-x86_64-pc-windows-msvc.msi]($base/reka-gaming-x86_64-pc-windows-msvc.msi) |
 
-          ## API server
+          ## Server images
 
-          \`docker pull $API_IMAGE:${RELEASE_TAG#v}\` (linux/amd64). See \`docs/accounts.md\` to run it with \`compose.production.yaml\`.
+          \`docker pull ghcr.io/${OWNER,,}/reka-api:${RELEASE_TAG#v}\` and \`docker pull ghcr.io/${OWNER,,}/reka-admin:${RELEASE_TAG#v}\` (linux/amd64). See \`docs/self-hosting.md\` to run them with \`compose.production.yaml\`.
 
           These builds are not code-signed yet.
 

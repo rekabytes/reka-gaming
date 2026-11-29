@@ -73,7 +73,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: crates/desktop/frontend/package-lock.json
+          cache-dependency-path: |
+            crates/desktop/frontend/package-lock.json
+            crates/admin/frontend/package-lock.json
       - name: Install
         working-directory: crates/desktop/frontend
         run: npm ci
@@ -83,3 +85,9 @@ jobs:
       - name: Build
         working-directory: crates/desktop/frontend
         run: npm run build
+      - name: Admin pages
+        working-directory: crates/admin/frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
