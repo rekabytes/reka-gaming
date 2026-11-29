@@ -1,0 +1,26 @@
+[package]
+name = "reka-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Reka Gaming API server: Reka Bytes sign-in and user accounts"
+
+[dependencies]
+reka-db = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+axum = "0.8.9"
+tokio = { version = "1.52", features = ["macros", "rt-multi-thread", "signal"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "macros", "migrate"] }
+openidconnect = { version = "4.0.1", default-features = false, features = ["reqwest", "rustls-tls"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+tower-http = { version = "0.6", features = ["set-header"] }
+base64 = "0.22.1"
+hex = "0.4.3"
+rand = "0.8"
+sha2 = "0.10.9"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

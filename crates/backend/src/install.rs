@@ -217,9 +217,8 @@ fn run_elevated(path: &Path, args: &[&str], is_msi: bool) -> Result<u32> {
     Ok(status.code().map(|code| code as u32).unwrap_or(1))
 }
 
-/// Minimal base64 for the PowerShell payload. No extra crate for one call.
-/// Used by the Windows path; tested on every host.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// Minimal base64 for the PowerShell payload and the sign-in PKCE values.
+/// No extra crate for it.
 pub fn base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);

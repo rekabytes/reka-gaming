@@ -1,0 +1,666 @@
+//! Reka Bytes sign-in for the desktop app. The browser half follows Hibiscus
+//! (`src/engine/reka.rs`): Authorization Code + PKCE (S256) with `state` and
+//! `nonce`, in the system browser, with a loopback callback on
+//! `http://127.0.0.1:{port}/oauth/callback`.
+//!
+//! The Reka API (`crates/api`) redeems the code, saves the user and returns
+//! its own device session. The tokens go only to the Reka API and are kept in
+//! `account.json` (owner-only on macOS) in Reka's settings folder.
+//!
+//! Every function here blocks. Call them from `async` Tauri commands.
+
+use crate::{Code, Error, Result};
+pub use reka_db::account::Me;
+use reka_db::account::{ApiFailure, AuthConfig, Session, SessionRequest};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// The Reka API. A release build sets `REKA_API_URL` at compile time; a dev
+/// build talks to `cargo run -p reka-api` on this machine.
+pub fn api_url() -> String {
+    std::env::var("REKA_API_URL")
+        .ok()
+        .or_else(|| option_env!("REKA_API_URL").map(str::to_owned))
+        .unwrap_or_else(|| "http://127.0.0.1:50100".into())
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// Loopback ports registered for the `reka-gaming` client. The issuer matches
+/// redirect URIs exactly, so the first free one of these is used.
+pub const PORTS: [u16; 3] = [50102, 50103, 50104];
+const FILE: &str = "account.json";
+const SIGN_IN_LIMIT: Duration = Duration::from_secs(600);
+
+static CANCEL: AtomicBool = AtomicBool::new(false);
+
+/// What `account.json` holds.
+#[derive(Clone, Serialize, Deserialize)]
+struct Stored {
+    access: String,
+    refresh: String,
+    /// Unix seconds when the access token expires.
+    expires: i64,
+    me: Me,
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+// ---------- PKCE ----------
+
+fn base64url(bytes: &[u8]) -> String {
+    crate::install::base64(bytes)
+        .trim_end_matches('=')
+        .replace('+', "-")
+        .replace('/', "_")
+}
+
+fn random() -> Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| {
+        Error::new(Code::Internal, "Reka could not start sign-in.").with_detail(e.to_string())
+    })?;
+    Ok(base64url(&bytes))
+}
+
+fn challenge(verifier: &str) -> String {
+    base64url(&Sha256::digest(verifier.as_bytes()))
+}
+
+// ---------- storage ----------
+
+fn settings_dir() -> Result<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("HOME")
+            .map(|h| PathBuf::from(h).join("Library").join("Application Support"))
+    };
+    Ok(base
+        .ok_or_else(|| Error::new(Code::Io, "Reka could not find its settings folder."))?
+        .join("RekaGaming"))
+}
+
+fn file() -> Result<PathBuf> {
+    Ok(settings_dir()?.join(FILE))
+}
+
+fn read() -> Option<Stored> {
+    let text = std::fs::read_to_string(file().ok()?).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn write(stored: &Stored) -> Result<()> {
+    let path = file()?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string(stored).map_err(|e| {
+        Error::new(Code::Internal, "Reka could not save the sign-in.").with_detail(e.to_string())
+    })?;
+    let temp = path.with_extension("json.tmp");
+    {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut out = options.open(&temp)?;
+        out.write_all(text.as_bytes())?;
+    }
+    std::fs::rename(&temp, &path)?;
+    Ok(())
+}
+
+fn forget() {
+    if let Ok(path) = file() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+// ---------- HTTP ----------
+
+fn agent(secs: u64) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(secs)))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .into()
+}
+
+fn unreachable(detail: impl std::fmt::Display) -> Error {
+    let mut error = Error::new(Code::Io, "Reka could not reach its account server.");
+    error.action = "Check your connection, then try again.".into();
+    error.with_detail(detail.to_string())
+}
+
+/// One JSON call. Returns the status and the body text.
+fn call(
+    method: &str,
+    url: &str,
+    bearer: Option<&str>,
+    body: Option<String>,
+) -> Result<(u16, String)> {
+    let agent = agent(20);
+    let mut response = match (method, body) {
+        ("POST", body) => {
+            let mut request = agent.post(url).header("content-type", "application/json");
+            if let Some(token) = bearer {
+                request = request.header("authorization", format!("Bearer {token}"));
+            }
+            request.send(body.unwrap_or_default())
+        }
+        _ => {
+            let mut request = agent.get(url);
+            if let Some(token) = bearer {
+                request = request.header("authorization", format!("Bearer {token}"));
+            }
+            request.call()
+        }
+    }
+    .map_err(|e| unreachable(format!("{url}: {e}")))?;
+    let status = response.status().as_u16();
+    let text = response
+        .body_mut()
+        .with_config()
+        .limit(256 * 1024)
+        .read_to_string()
+        .map_err(|e| unreachable(format!("{url}: {e}")))?;
+    Ok((status, text))
+}
+
+/// Turn a non-2xx API reply into our error, keeping the server's message and
+/// next step when it sent one.
+fn api_error(status: u16, text: &str) -> Error {
+    match serde_json::from_str::<ApiFailure>(text) {
+        Ok(failure) => {
+            let code = if status == 429 {
+                Code::RateLimited
+            } else {
+                Code::Io
+            };
+            let mut error = Error::new(code, failure.message);
+            error.action = failure.action;
+            error.with_detail(format!("HTTP {status} {}", failure.code))
+        }
+        Err(_) => unreachable(format!(
+            "HTTP {status}: {}",
+            text.chars().take(200).collect::<String>()
+        )),
+    }
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T> {
+    serde_json::from_str(text).map_err(|e| {
+        Error::new(
+            Code::Internal,
+            "The account server sent a reply Reka could not read.",
+        )
+        .with_detail(e.to_string())
+    })
+}
+
+fn valid_session(session: &Session) -> bool {
+    let token = |t: &str| {
+        t.len() == 43
+            && t.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+    };
+    token(&session.access_token)
+        && token(&session.refresh_token)
+        && (1..=86400).contains(&session.expires_in)
+}
+
+// ---------- the browser callback ----------
+
+struct Callback {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+/// Read the query of `GET /oauth/callback?...`. Anything else is None.
+fn parse_callback(request_line: &str) -> Option<Callback> {
+    let mut parts = request_line.split_whitespace();
+    if parts.next()? != "GET" {
+        return None;
+    }
+    let target = parts.next()?;
+    let url = url::Url::parse(&format!("http://127.0.0.1{target}")).ok()?;
+    if url.path() != "/oauth/callback" {
+        return None;
+    }
+    let mut callback = Callback {
+        code: None,
+        state: None,
+        error: None,
+    };
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "code" => callback.code = Some(value.into_owned()),
+            "state" => callback.state = Some(value.into_owned()),
+            "error" => callback.error = Some(value.into_owned()),
+            _ => {}
+        }
+    }
+    Some(callback)
+}
+
+fn reply(stream: &mut TcpStream, status: &str, message: &str) {
+    let body = format!(
+        "<!doctype html><meta charset=utf-8><title>Reka Gaming</title>\
+         <body style=\"background:#0b0d12;color:#e6e9f0;font:16px system-ui;display:grid;place-items:center;height:90vh\">\
+         <p>{message}</p></body>"
+    );
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+fn bind() -> Result<(TcpListener, String)> {
+    for port in PORTS {
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) {
+            return Ok((listener, format!("http://127.0.0.1:{port}/oauth/callback")));
+        }
+    }
+    let mut error = Error::new(
+        Code::Io,
+        "Sign-in needs a free port between 50102 and 50104.",
+    );
+    error.action = "Close other Reka windows that are signing in, then try again.".into();
+    Err(error)
+}
+
+/// Wait for the browser to come back with a code for `state`.
+fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String> {
+    listener.set_nonblocking(true)?;
+    let deadline = Instant::now() + SIGN_IN_LIMIT;
+    loop {
+        if CANCEL.load(Ordering::SeqCst) {
+            return Err(Error::new(Code::Cancelled, "Sign-in was cancelled."));
+        }
+        if Instant::now() > deadline {
+            let mut error = Error::new(Code::Io, "Sign-in timed out.");
+            error.action =
+                "Start sign-in again and finish it in the browser within 10 minutes.".into();
+            return Err(error);
+        }
+        let mut stream = match listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut buf = [0u8; 8192];
+        let n = stream.read(&mut buf).unwrap_or(0);
+        let text = String::from_utf8_lossy(&buf[..n]);
+        let Some(callback) = text.lines().next().and_then(parse_callback) else {
+            reply(&mut stream, "404 Not Found", "Nothing here.");
+            continue;
+        };
+        if callback.state.as_deref() != Some(state) {
+            // Not our sign-in: a stale tab or a forged link. Keep waiting.
+            reply(
+                &mut stream,
+                "400 Bad Request",
+                "This sign-in link is out of date. Go back to Reka Gaming.",
+            );
+            continue;
+        }
+        if let Some(error) = callback.error {
+            reply(
+                &mut stream,
+                "200 OK",
+                "Sign-in was not completed. You can close this tab.",
+            );
+            let mut failure =
+                Error::new(Code::Cancelled, "Sign-in was not completed in the browser.");
+            failure.action = "Start sign-in again when you are ready.".into();
+            return Err(failure.with_detail(error));
+        }
+        match callback.code.filter(|c| !c.is_empty() && c.len() <= 4096) {
+            Some(code) => {
+                reply(
+                    &mut stream,
+                    "200 OK",
+                    "Signed in. You can close this tab and go back to Reka Gaming.",
+                );
+                return Ok(code);
+            }
+            None => {
+                reply(
+                    &mut stream,
+                    "400 Bad Request",
+                    "The sign-in reply had no code. Go back to Reka Gaming and try again.",
+                );
+                return Err(Error::new(Code::Io, "The browser sent no sign-in code."));
+            }
+        }
+    }
+}
+
+/// Open a URL in the default browser.
+fn open_browser(url: &str) -> Result<()> {
+    let status = if cfg!(windows) {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .status()
+    } else {
+        std::process::Command::new("open").arg(url).status()
+    };
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        other => {
+            let mut error = Error::new(Code::Io, "Reka could not open your browser.");
+            error.action = "Set a default browser, then try again.".into();
+            Err(error.with_detail(format!("{other:?}")))
+        }
+    }
+}
+
+fn device_name() -> String {
+    let os = if cfg!(windows) { "Windows" } else { "Mac" };
+    let host = std::env::var(if cfg!(windows) {
+        "COMPUTERNAME"
+    } else {
+        "HOSTNAME"
+    })
+    .ok()
+    .or_else(|| {
+        std::process::Command::new("scutil")
+            .args(["--get", "ComputerName"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    })
+    .unwrap_or_default();
+    let host: String = host.chars().filter(|c| !c.is_control()).take(60).collect();
+    if host.trim().is_empty() {
+        format!("Reka Gaming on {os}")
+    } else {
+        format!("Reka Gaming on {}", host.trim())
+    }
+}
+
+// ---------- the public surface ----------
+
+/// Sign in with Reka Bytes in the browser. Blocks until the browser comes
+/// back, the user cancels, or 10 minutes pass. Returns the account.
+pub fn sign_in() -> Result<Me> {
+    CANCEL.store(false, Ordering::SeqCst);
+    let api = api_url();
+    let (status, text) = call("GET", &format!("{api}/v1/auth"), None, None)?;
+    if status != 200 {
+        return Err(api_error(status, &text));
+    }
+    let config: AuthConfig = parse(&text)?;
+    let (true, Some(issuer), Some(client_id)) = (config.enabled, config.issuer, config.client_id)
+    else {
+        let mut error = Error::new(Code::Io, "Reka Bytes sign-in is turned off on the server.");
+        error.action = "Try again later.".into();
+        return Err(error);
+    };
+
+    let discovery_url = format!(
+        "{}/.well-known/openid-configuration",
+        issuer.trim_end_matches('/')
+    );
+    let (status, text) = call("GET", &discovery_url, None, None)?;
+    if status != 200 {
+        return Err(unreachable(format!("{discovery_url}: HTTP {status}")));
+    }
+    let discovery: serde_json::Value = parse(&text)?;
+    let mut url = discovery["authorization_endpoint"]
+        .as_str()
+        .and_then(|u| url::Url::parse(u).ok())
+        .filter(|u| {
+            u.scheme() == "https"
+                || u.host_str() == Some("127.0.0.1")
+                || u.host_str() == Some("localhost")
+        })
+        .ok_or_else(|| unreachable("the issuer sent no usable authorization_endpoint"))?;
+
+    let (listener, redirect) = bind()?;
+    let verifier = random()?;
+    let state = random()?;
+    let nonce = random()?;
+    url.query_pairs_mut().extend_pairs([
+        ("response_type", "code"),
+        ("client_id", client_id.as_str()),
+        ("redirect_uri", redirect.as_str()),
+        ("scope", "openid profile email"),
+        ("state", state.as_str()),
+        ("nonce", nonce.as_str()),
+        ("code_challenge", challenge(&verifier).as_str()),
+        ("code_challenge_method", "S256"),
+    ]);
+    open_browser(url.as_str())?;
+    let code = wait_for_code(&listener, &state)?;
+    drop(listener);
+
+    let body = serde_json::to_string(&SessionRequest {
+        code,
+        code_verifier: verifier,
+        nonce,
+        redirect_uri: redirect,
+        device_name: device_name(),
+    })
+    .map_err(|e| {
+        Error::new(Code::Internal, "Reka could not finish sign-in.").with_detail(e.to_string())
+    })?;
+    let (status, text) = call("POST", &format!("{api}/v1/auth/session"), None, Some(body))?;
+    if status != 200 {
+        return Err(api_error(status, &text));
+    }
+    let session: Session = parse(&text)?;
+    if !valid_session(&session) {
+        return Err(Error::new(
+            Code::Internal,
+            "The account server sent an invalid session.",
+        ));
+    }
+    let me = fetch_me(&api, &session.access_token)?
+        .ok_or_else(|| Error::new(Code::Io, "The new session was refused right away."))?;
+    write(&Stored {
+        access: session.access_token,
+        refresh: session.refresh_token,
+        expires: now() + session.expires_in,
+        me: me.clone(),
+    })?;
+    Ok(me)
+}
+
+/// Stop a sign-in that is waiting for the browser.
+pub fn cancel_sign_in() {
+    CANCEL.store(true, Ordering::SeqCst);
+}
+
+/// `GET /v1/me`. Ok(None) means the session is gone.
+fn fetch_me(api: &str, access: &str) -> Result<Option<Me>> {
+    let (status, text) = call("GET", &format!("{api}/v1/me"), Some(access), None)?;
+    match status {
+        200 => parse(&text).map(Some),
+        401 => Ok(None),
+        _ => Err(api_error(status, &text)),
+    }
+}
+
+/// Rotate the tokens. Ok(None) means the device was signed out elsewhere.
+fn refresh(api: &str, stored: &Stored) -> Result<Option<Stored>> {
+    let body = serde_json::json!({ "refresh_token": stored.refresh }).to_string();
+    let (status, text) = call("POST", &format!("{api}/v1/auth/refresh"), None, Some(body))?;
+    match status {
+        200 => {
+            let session: Session = parse(&text)?;
+            if !valid_session(&session) {
+                return Ok(None);
+            }
+            let next = Stored {
+                access: session.access_token,
+                refresh: session.refresh_token,
+                expires: now() + session.expires_in,
+                me: stored.me.clone(),
+            };
+            write(&next)?;
+            Ok(Some(next))
+        }
+        401 => Ok(None),
+        _ => Err(api_error(status, &text)),
+    }
+}
+
+/// The signed-in account, checked with the server. None when signed out.
+/// When the server cannot be reached, the saved profile is returned so the
+/// Account page still says who is signed in.
+pub fn current() -> Result<Option<Me>> {
+    let Some(mut stored) = read() else {
+        return Ok(None);
+    };
+    let api = api_url();
+    if stored.expires <= now() + 60 {
+        match refresh(&api, &stored) {
+            Ok(Some(next)) => stored = next,
+            Ok(None) => {
+                forget();
+                return Ok(None);
+            }
+            Err(_) => return Ok(Some(stored.me)),
+        }
+    }
+    match fetch_me(&api, &stored.access) {
+        Ok(Some(me)) => {
+            if me != stored.me {
+                stored.me = me.clone();
+                let _ = write(&stored);
+            }
+            Ok(Some(me))
+        }
+        Ok(None) => match refresh(&api, &stored) {
+            // A 401 can be an access token that just expired: refresh once.
+            Ok(Some(next)) => Ok(fetch_me(&api, &next.access)?.or_else(|| {
+                forget();
+                None
+            })),
+            Ok(None) => {
+                forget();
+                Ok(None)
+            }
+            Err(_) => Ok(Some(stored.me)),
+        },
+        Err(_) => Ok(Some(stored.me)),
+    }
+}
+
+/// Sign out here at once, then tell the server if it can be reached.
+pub fn sign_out() -> Result<()> {
+    let stored = read();
+    forget();
+    if let Some(stored) = stored {
+        let body = serde_json::json!({ "refresh_token": stored.refresh }).to_string();
+        let _ = call(
+            "POST",
+            &format!("{}/v1/auth/sign-out", api_url()),
+            None,
+            Some(body),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkce_matches_the_rfc_7636_example() {
+        // RFC 7636 appendix B.
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        assert_eq!(
+            challenge(verifier),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
+    #[test]
+    fn random_values_are_43_url_safe_characters() {
+        let a = random().unwrap();
+        assert_eq!(a.len(), 43);
+        assert!(a
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)));
+        assert_ne!(a, random().unwrap());
+    }
+
+    #[test]
+    fn the_callback_is_read_only_on_its_own_path() {
+        let ok = parse_callback("GET /oauth/callback?code=abc&state=xyz HTTP/1.1").unwrap();
+        assert_eq!(ok.code.as_deref(), Some("abc"));
+        assert_eq!(ok.state.as_deref(), Some("xyz"));
+        let denied =
+            parse_callback("GET /oauth/callback?error=access_denied&state=s HTTP/1.1").unwrap();
+        assert_eq!(denied.error.as_deref(), Some("access_denied"));
+        assert!(parse_callback("GET /favicon.ico HTTP/1.1").is_none());
+        assert!(parse_callback("POST /oauth/callback?code=a HTTP/1.1").is_none());
+    }
+
+    #[test]
+    fn the_callback_waits_for_the_right_state() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let browser = std::thread::spawn(move || {
+            let send = |path: &str| {
+                let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+                let mut out = String::new();
+                let _ = s.read_to_string(&mut out);
+                out
+            };
+            let stale = send("/oauth/callback?code=wrong&state=old");
+            let good = send("/oauth/callback?code=right&state=fresh");
+            (stale, good)
+        });
+        CANCEL.store(false, Ordering::SeqCst);
+        assert_eq!(wait_for_code(&listener, "fresh").unwrap(), "right");
+        let (stale, good) = browser.join().unwrap();
+        assert!(stale.starts_with("HTTP/1.1 400"));
+        assert!(good.contains("Signed in"));
+    }
+
+    #[test]
+    fn api_failures_keep_the_server_message_and_next_step() {
+        let error = api_error(
+            401,
+            r#"{"code":"sign_in_failed","message":"Reka Bytes sign-in could not be completed.","action":"Start sign-in again."}"#,
+        );
+        assert_eq!(error.message, "Reka Bytes sign-in could not be completed.");
+        assert_eq!(error.action, "Start sign-in again.");
+        let gateway = api_error(502, "<html>bad gateway</html>");
+        assert_eq!(gateway.code, Code::Io);
+        assert!(!gateway.action.is_empty());
+    }
+
+    #[test]
+    fn the_api_url_has_no_trailing_slash() {
+        assert!(!api_url().ends_with('/'));
+    }
+}

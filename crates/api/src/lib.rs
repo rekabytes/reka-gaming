@@ -1,0 +1,56 @@
+//! The Reka Gaming API server. Reka Bytes sign-in and user accounts, stored
+//! in Postgres. The desktop app talks to it over HTTPS; it never holds
+//! database credentials.
+//!
+//! Every route is under `/v1` except `/health`.
+
+pub mod auth;
+pub mod config;
+pub mod error;
+
+use axum::http::{header, HeaderValue};
+use axum::routing::{get, post};
+use axum::Router;
+use config::Config;
+use sqlx::PgPool;
+use std::sync::Arc;
+use tokio::sync::Semaphore;
+use tower_http::set_header::SetResponseHeaderLayer;
+
+/// The schema, from `crates/db/migrations`.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../db/migrations");
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    pub config: Arc<Config>,
+    /// Caps sign-ins redeeming a code with the issuer at once.
+    pub sign_in_slots: Arc<Semaphore>,
+}
+
+impl AppState {
+    pub fn new(pool: PgPool, config: Config) -> Self {
+        Self {
+            pool,
+            config: Arc::new(config),
+            sign_in_slots: Arc::new(Semaphore::new(16)),
+        }
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    let v1 = Router::new()
+        .route("/auth", get(auth::configuration))
+        .route("/auth/session", post(auth::exchange))
+        .route("/auth/refresh", post(auth::refresh))
+        .route("/auth/sign-out", post(auth::sign_out))
+        .route("/me", get(auth::me))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ));
+    Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .nest("/v1", v1)
+        .with_state(state)
+}

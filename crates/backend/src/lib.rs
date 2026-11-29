@@ -1,5 +1,6 @@
-//! Backend logic the desktop shell calls. No HTTP server yet.
+//! Backend logic the desktop shell calls. The API server is `crates/api`.
 
+pub mod account;
 pub mod catalog;
 pub mod compat;
 pub mod defender;

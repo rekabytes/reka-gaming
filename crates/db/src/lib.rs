@@ -1,5 +1,8 @@
-//! Schema and row mapping for the local game library. No storage driver is
-//! attached yet; `reka_backend::games()` returns an empty list until one is.
+//! Schema and row mapping. `account` holds the shapes the API server and the
+//! desktop app share; the SQL for them is in `migrations/`. The local game
+//! library schema below has no driver attached yet.
+
+pub mod account;
 
 use serde::{Deserialize, Serialize};
 

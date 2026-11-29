@@ -36,16 +36,19 @@ commands, or config keys. Those must stay accurate, not pleasant.
 
 ## Layout
 
-One Cargo workspace. Three crates under `crates/`. No pnpm, no JS workspace.
+One Cargo workspace. Four crates under `crates/`. No pnpm, no JS workspace.
 
 | Path | Crate | Purpose |
 | --- | --- | --- |
 | `crates/desktop` | `reka-desktop` | Tauri 2 shell. Rust in `src/`, Svelte frontend in `frontend/`. |
-| `crates/backend` | `reka-backend` | Rust backend logic, called in-process. No HTTP server yet. |
-| `crates/db` | `reka-db` | Schema and row mapping in Rust. No driver attached yet. |
+| `crates/backend` | `reka-backend` | Rust backend logic, called in-process by the desktop app. |
+| `crates/db` | `reka-db` | Account types shared by the API and the app, and the SQL migrations. No driver. |
+| `crates/api` | `reka-api` | The API server: Reka Bytes sign-in and user accounts in Postgres. See `docs/accounts.md`. |
 
 Dependencies flow one way: `desktop` depends on `backend`, `backend` depends on
-`db`. Nothing depends on `desktop`. Do not add a cycle to save a line.
+`db`, and `api` depends on `db`. Nothing depends on `desktop` or `api`. The
+desktop app reaches the API over HTTP, never as a crate, and `db` stays free of
+sqlx so the app does not ship a database driver. Do not add a cycle to save a line.
 
 The frontend is Svelte 5 in plain `.js`, not TypeScript. It talks to Rust through
 `frontend/src/ipc.js`, which calls the shell's injected `window.__TAURI_INTERNALS__`

@@ -1,6 +1,7 @@
 <script>
-  // Account tab: this machine's setup. Library folder, appearance, version,
-  // and the one destructive action (reset setup) behind a confirm.
+  // Account tab: the Reka Bytes sign-in, then this machine's setup. Library
+  // folder, appearance, version, and the one destructive action (reset setup)
+  // behind a confirm.
   import Button from "../../lib/ui/Button.svelte";
   import Card from "../../lib/ui/Card.svelte";
   import Icon from "../../lib/ui/Icon.svelte";
@@ -78,6 +79,61 @@
     }
   }
 
+  // Reka Bytes sign-in. The browser does the sign-in; Rust waits for it and
+  // keeps the tokens. The UI only ever sees the profile.
+  let me = $state(null);
+  let accountLoading = $state(true);
+  let signingIn = $state(false);
+  let accountError = $state(null);
+  // Set when Cancel was pressed, so the cancelled result is not shown as a failure.
+  let cancelled = false;
+
+  async function loadAccount() {
+    accountError = null;
+    accountLoading = true;
+    try {
+      me = await invoke("account_current");
+    } catch (thrown) {
+      accountError = report(toAppError(thrown), "account-current");
+      me = null;
+    } finally {
+      accountLoading = false;
+    }
+  }
+  $effect(() => {
+    loadAccount();
+  });
+
+  async function signIn() {
+    accountError = null;
+    signingIn = true;
+    try {
+      me = await invoke("account_sign_in");
+    } catch (thrown) {
+      const shaped = toAppError(thrown);
+      // Pressing Cancel is not a failure worth a red note.
+      if (shaped.code !== "cancelled" || !cancelled) accountError = report(shaped, "account-sign-in");
+    } finally {
+      signingIn = false;
+      cancelled = false;
+    }
+  }
+
+  function cancelSignIn() {
+    cancelled = true;
+    invoke("account_cancel_sign_in").catch(() => {});
+  }
+
+  async function signOut() {
+    accountError = null;
+    try {
+      await invoke("account_sign_out");
+      me = null;
+    } catch (thrown) {
+      accountError = report(toAppError(thrown), "account-sign-out");
+    }
+  }
+
   let freeText = $derived.by(() => {
     if (typeof freeBytes !== "number") return "";
     const gib = freeBytes / 1024 ** 3;
@@ -88,10 +144,41 @@
 <div class="page">
   <header class="head">
     <h1>Account</h1>
-    <p class="sub">This machine's setup</p>
+    <p class="sub">Your Reka Bytes account and this machine's setup</p>
   </header>
 
   <div class="stack">
+    <Card>
+      <div class="row">
+        <span class="row-ico" aria-hidden="true"><Icon name="user" size={18} /></span>
+        <div class="row-body">
+          <h2>Reka Bytes account</h2>
+          {#if accountLoading}
+            <StatusLine tone="wait">Checking sign-in…</StatusLine>
+          {:else if me}
+            <p class="value">{me.name || me.email || "Signed in"}</p>
+            {#if me.name && me.email}<p class="dim">{me.email}</p>{/if}
+          {:else if signingIn}
+            <StatusLine tone="wait">Finish signing in in your browser.</StatusLine>
+          {:else}
+            <p class="value">Sign in with Google or GitHub through Reka Bytes.</p>
+          {/if}
+        </div>
+        {#if accountLoading}
+          <!-- No button until we know which one to show. -->
+        {:else if me}
+          <Button variant="ghost" onclick={signOut}>Sign out</Button>
+        {:else if signingIn}
+          <Button variant="ghost" onclick={cancelSignIn}>Cancel</Button>
+        {:else}
+          <Button onclick={signIn}>Sign in</Button>
+        {/if}
+      </div>
+      {#if accountError}
+        <ErrorNote error={accountError} onRetry={me ? null : signIn} retryLabel="Sign in again" />
+      {/if}
+    </Card>
+
     <Card>
       <div class="row">
         <span class="row-ico" aria-hidden="true"><Icon name="folder" size={18} /></span>

@@ -13,6 +13,8 @@ zip = { workspace = true }
 url = { workspace = true }
 percent-encoding = { workspace = true }
 unrar = "0.5.8"
+sha2 = "0.10.9"
+getrandom = "0.3.4"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

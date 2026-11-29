@@ -280,6 +280,31 @@ async fn set_folder_exclusion(folder: String, exclude: bool) -> Result<(), Error
     reka_backend::defender::set_exclusion(&folder, exclude)
 }
 
+/// Sign in with Reka Bytes in the browser. Waits for the browser to come
+/// back, so it is `async`.
+#[tauri::command]
+async fn account_sign_in() -> Result<reka_backend::account::Me, Error> {
+    reka_backend::account::sign_in()
+}
+
+/// Stop a sign-in that is waiting for the browser.
+#[tauri::command]
+fn account_cancel_sign_in() -> Result<(), Error> {
+    reka_backend::account::cancel_sign_in();
+    Ok(())
+}
+
+/// The signed-in account, or null when signed out.
+#[tauri::command]
+async fn account_current() -> Result<Option<reka_backend::account::Me>, Error> {
+    reka_backend::account::current()
+}
+
+#[tauri::command]
+async fn account_sign_out() -> Result<(), Error> {
+    reka_backend::account::sign_out()
+}
+
 /// Install one runtime by key, for a retry after a failure.
 #[tauri::command]
 async fn install_one(key: String) -> Result<Outcome, Error> {
@@ -315,6 +340,10 @@ pub fn run() {
             install_dependencies,
             install_one,
             set_folder_exclusion,
+            account_sign_in,
+            account_cancel_sign_in,
+            account_current,
+            account_sign_out,
             compat_status,
             catalog_page,
             catalog_search,
