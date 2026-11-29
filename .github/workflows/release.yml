@@ -121,8 +121,9 @@ jobs:
           # beforeBuildCommand in tauri.conf.json builds the frontend.
           cd crates/desktop
           cargo tauri build --ci --target universal-apple-darwin --bundles dmg
-          # Fail if the API address did not make it into the binary.
-          grep -rqF "$REKA_API_URL" "../../target/universal-apple-darwin/release/bundle/macos" \
+          # Fail if the API address did not make it into the binary. The .app
+          # folder is removed once the dmg is built, so check the binary itself.
+          grep -qF "$REKA_API_URL" ../../target/universal-apple-darwin/release/reka-desktop \
             || { echo "::error::The built app does not contain $REKA_API_URL."; exit 1; }
       - name: Name the file and record its digest
         id: receipt
