@@ -758,6 +758,8 @@ get a token from our own API), then handle 1..N files per link.
   so they were MOVED to ~/.Trash/reka-removed-2026-11-29/, not rm'd.
 - crates/db kept (AGENTS.md layout) but trimmed to SCHEMA + GameEntry; sqlx
   dependency dropped. No server, no Postgres, no ports except dev 50101.
+  SUPERSEDED later the same day: a new `crates/api` (accounts, keys, admin
+  API) and Postgres came back. See "Accounts" and "Current state" below.
 - Games whose index links are only GoFile/MegaDB/etc. show "Reka cannot
   download this game yet." (14 of the top 100 on 2026-11-29). The only way to
   enable them now is a new resolver, not a pasted link.
@@ -765,6 +767,9 @@ get a token from our own API), then handle 1..N files per link.
   left in place.
 
 ## Decision: no Postgres until user features (2026-11-29)
+
+SUPERSEDED: accounts were the first user feature, so Postgres and crates/api
+exist again. Kept for the reasoning only.
 
 - Reka reads the Ascendara index directly (`catalog.rs`, 3.1 MB JSON, 30 min
   disk cache). No server, no database.
@@ -794,6 +799,9 @@ get a token from our own API), then handle 1..N files per link.
   names and SHA-256 receipts, actions/attest provenance, SHA256SUMS, and a draft
   release you publish by hand. Action SHAs are copied from Hibiscus. The updater
   signing was left out because Reka has no updater.
+  SUPERSEDED: the workflow now publishes the release itself, and since v0.1.6
+  it has the Tauri updater (sign_updates job, latest.json). See "Current
+  state".
 - The first CI run on GitHub showed the Windows build never compiled:
   `compat::is_executable` used `std::os::unix`, and `install::run_elevated`
   returned an `i32` exit code as `u32`. Newer clippy also flagged `sort_by` with a
@@ -921,22 +929,26 @@ get a token from our own API), then handle 1..N files per link.
   no sudo for me). It runs Coolify for other projects, but Reka is NOT in
   Coolify: the user chose plain compose plus a Cloudflare tunnel, like RO3.
 - Stack: `/mnt/storage/reka-gaming/compose.yaml` (project `reka-gaming`):
-  postgres:17-alpine, reka-api on `10.0.0.1:50100`, reka-admin on
-  `10.0.0.1:50105`. 10.0.0.1 is docker0, which the bridge-network cloudflared
+  postgres:17-alpine, reka-api on `10.0.0.1:50100` (admin API on 50110,
+  internal only), reka-admin on `10.0.0.1:50105`, site (nginx:alpine) on
+  `10.0.0.1:50106`. 10.0.0.1 is docker0, which the bridge-network cloudflared
   containers reach, the same pattern as `ro3-download` (10.0.0.1:5390).
 - Secrets: `.env` (REKA_VERSION, POSTGRES_PASSWORD), `api.env`, `admin.env`,
   and `admin-login.txt` (admin URL with key, username, password), all 0600,
   generated on rkb. Never print them; tell the user to `cat` them.
 - api.env: issuer https://auth.reka-bytes.my/api/auth, client `reka-gaming`
-  (already registered with loopback 50102-50104), ENV=production, activation
-  off until the desktop build has REKA_API_URL.
+  (already registered with loopback 50102-50104), ENV=production,
+  REKA_ACTIVATION_REQUIRED=true (turned on 2026-11-29).
 - Public hostnames (Cloudflare Zero Trust, the user adds them in the
   dashboard; tunnel routes are not on rkb): api-rkb.submini.art ->
-  http://10.0.0.1:50100, ad-game.submini.art -> http://10.0.0.1:50105.
+  http://10.0.0.1:50100, ad-game.submini.art -> http://10.0.0.1:50105,
+  game.submini.art -> http://10.0.0.1:50106. They are on the tunnel run by
+  the `blissful_williamson` cloudflared container (restart policy `no`, the
+  same as RO3's tunnel `recursing_lamport`).
   submini.art is on Cloudflare nameservers.
 - GHCR packages reka-api and reka-admin are public; rkb pulls without login.
-- Upgrade: edit REKA_VERSION in /mnt/storage/reka-gaming/.env, then
-  `docker compose pull && docker compose up -d` in that folder.
+- Upgrade: follow `.agents/skills/reka-release/SKILL.md` step 5 (backup,
+  carry over compose changes, REKA_VERSION, pull, up -d, live checks).
 - From v0.1.4, release.yml compiles `REKA_API_URL=https://api-rkb.submini.art`
   into the desktop app (top-level env) and greps the built app for it. Turn on
   REKA_ACTIVATION_REQUIRED on rkb only after users have v0.1.4 or later.
@@ -981,3 +993,51 @@ get a token from our own API), then handle 1..N files per link.
 - Rooxcode and auth-rekabytes on rkb run `:latest` images in Coolify. Their
   repo compose files pin a version variable; the live setup does not. Check
   the live setup, not only the repo file, before copying a pattern.
+
+## Loading flicker (2026-11-29)
+
+- The user saw loaders "spin or pulse in under 0.2 s". The animation timings
+  were 0.7 to 1.6 s; the real cause was loaders appearing for a split second
+  because tab screens remount and reload on every switch. Fixed with
+  `Delayed` (300 ms before any loader), module-level caches per tab, skeletons
+  for cards and banners, `--motion-*` tokens, and `animation: none` for
+  Reduce motion. Library got a hero banner (Steam hero + logo) and art cards.
+- Do not name a Svelte prop or variable `state`: it shadows the `$state` rune
+  and silently breaks reactivity (the build warns).
+
+## Download page game.submini.art (2026-11-29)
+
+- `site/` in the repo: static `public/` (index.html, site.css, site.js,
+  detect.js, icon.png) plus `nginx.conf`, no build step. `detect.js` shows ONE
+  installer: Windows setup .exe or the macOS .dmg (universal, Apple Silicon and
+  Intel). Phones, tablets, Linux and iPad-as-Mac get a note. Links use
+  `releases/latest/download/<file>`, so releases need no site change; version
+  and size come from the GitHub latest-release API. Tests: `site/tests/`, run
+  in CI.
+- On rkb: files in `/mnt/storage/reka-gaming/site/`, compose service `site`
+  on 10.0.0.1:50106, copied over by tar (macOS tar warns about
+  `com.apple.provenance` xattrs; harmless). Cloudflare: game.submini.art.
+  Verified live over HTTPS with CSP, DENY framing, nosniff, no-referrer.
+
+## Current state (2026-11-29, end of session)
+
+- Released and live: v0.1.7 (tag on 42e4f5d). rkb runs api, admin and site
+  0.1.7-era code; migrations 0001-0004 applied; backup
+  `backups/reka-before-0.1.7.sql.gz`; old files `compose.yaml.before-0.1.7`,
+  `compose.yaml.before-site`, `.env.before-0.1.7`.
+- v0.1.6 is a tag with NO published release: its api-test failed on a test
+  database drop race (fixed with `DROP DATABASE ... WITH (FORCE)`).
+- Updater: the user generated the key (`~/.tauri/reka-gaming.key`, private,
+  never touch it) and set the TAURI_SIGNING_PRIVATE_KEY(_PASSWORD) secrets;
+  the public key is in tauri.conf.json. Apps older than v0.1.6 have no
+  updater, so every user installs v0.1.7 by hand once.
+- Not done: the admin URL key that appeared in a user screenshot was NOT
+  rotated (user said "not now"). Downloads still come straight from the
+  Ascendara index (option 2, our own links behind the API, not started).
+  Nobody has tested the in-app update on a real install, the Windows machine
+  ID on Windows, or the download page in a real browser.
+- Uncommitted at the end of this session: the loading-flicker fixes
+  (Delayed, Skeleton, motion tokens, per-tab caches, reduce-motion fix), the
+  Library redesign (banner + art cards), the download site, and the related
+  docs, CI and memory edits. Ask before committing; the user commits on
+  request only.

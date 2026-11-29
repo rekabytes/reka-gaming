@@ -57,6 +57,9 @@ or `admin`; `admin` reaches `api` over HTTP. The
 desktop app reaches the API over HTTP, never as a crate, and `db` stays free of
 sqlx so the app does not ship a database driver. Do not add a cycle to save a line.
 
+`site/` is the public download page (`game.submini.art`): static HTML, CSS and
+JS, no build step, served by nginx. See `docs/self-hosting.md`, Download page.
+
 The frontend is Svelte 5 in plain `.js`, not TypeScript. It talks to Rust through
 `frontend/src/ipc.js`, which calls the shell's injected `window.__TAURI_INTERNALS__`
 bridge. There is no `@tauri-apps/api` dependency.
@@ -96,6 +99,8 @@ crates/desktop/frontend/
         ErrorNote.svelte   # the one way to render a failure
         Field.svelte
         Select.svelte      # dropdown for a fixed list of choices
+        Skeleton.svelte    # grey placeholder in the shape of what is loading
+        Delayed.svelte     # shows a loader only after 300 ms (lib/delay.js)
     features/
       welcome/
         Welcome.svelte
@@ -285,7 +290,16 @@ variables, never a raw hex value in a component.
 - The window itself sets `theme: "Dark"` and a matching `backgroundColor`, so the
   first paint is dark before the CSS loads. No white flash.
 - System font stack, no webfont download. The app must work offline.
-- Keep motion subtle and honour `prefers-reduced-motion`.
+- Keep motion subtle and honour `prefers-reduced-motion`. Reduce motion sets
+  `animation: none`; never shorten infinite animations instead, which makes
+  them flicker.
+- Every looping animation reads a `--motion-*` duration from `app.css`
+  (spin 1.2 s, sweep 2 s, pulse and shimmer 2.4 s). No raw durations.
+- Wrap loading indicators in `Delayed` so loads under 300 ms show nothing.
+  Prefer a `Skeleton` in the shape of the content over a spinner.
+- Tab screens are rebuilt on every switch. Cache what a tab loaded in a
+  `<script module>` variable (Home's catalog, Library's last scan, Account's
+  Wine check) instead of loading it again on each visit.
 - Every async surface needs a loading, success and failure state. The failure state
   names the next move.
 
