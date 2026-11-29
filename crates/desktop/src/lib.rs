@@ -118,18 +118,43 @@ async fn catalog_cover(
     // Only then the official Steam store search, once per title (disk-cached,
     // exact match only). Kept in this order deliberately, and short-circuited:
     // `or()` would evaluate the Steam call even on an index hit.
-    let resolved = if app_id == 0 {
-        match title.as_deref().map(str::trim) {
-            Some(t) if !t.is_empty() => match reka_backend::catalog::app_id_for_folder(t) {
-                Some(id) => id,
-                None => reka_backend::steam::resolve_title(t)?.unwrap_or(0),
-            },
-            _ => 0,
-        }
-    } else {
-        app_id
-    };
-    reka_backend::catalog::cover(resolved, art)
+    //
+    // All of it blocks: the index read can wait on a 60 second fetch, and every
+    // card calls this. On the async runtime, a Library with more cards than
+    // CPU cores would park every runtime thread and stall the app.
+    off_runtime("art", move || {
+        let resolved = if app_id == 0 {
+            match title.as_deref().map(str::trim) {
+                Some(t) if !t.is_empty() => match reka_backend::catalog::app_id_for_folder(t) {
+                    Some(id) => id,
+                    None => reka_backend::steam::resolve_title(t)?.unwrap_or(0),
+                },
+                _ => 0,
+            }
+        } else {
+            app_id
+        };
+        reka_backend::catalog::cover(resolved, art)
+    })
+    .await
+}
+
+/// Run blocking work on Tauri's blocking pool. An `async` command still runs
+/// on the async runtime, so file reads, network calls and lock waits inside it
+/// hold a runtime thread until they finish. `what` names the work in the error.
+async fn off_runtime<T: Send + 'static>(
+    what: &'static str,
+    work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| {
+            Error::new(
+                reka_backend::Code::Internal,
+                format!("The {what} worker stopped."),
+            )
+            .with_detail(e.to_string())
+        })?
 }
 
 /// Drop the cached index so the next read refetches it.
@@ -191,20 +216,24 @@ async fn scan_game(folder: String) -> Result<Option<reka_backend::onlinefix::Onl
 async fn scan_library(
     roots: Vec<String>,
 ) -> Result<Vec<reka_backend::installed::Installed>, Error> {
-    let mut out = Vec::new();
-    for r in roots {
-        let found = reka_backend::installed::scan_root(std::path::Path::new(&r))?;
-        for g in found {
-            if !out
-                .iter()
-                .any(|x: &reka_backend::installed::Installed| x.folder == g.folder)
-            {
-                out.push(g);
+    // Off the runtime: walking folders and building the title table both block.
+    off_runtime("library scan", move || {
+        let mut out = Vec::new();
+        for r in roots {
+            let found = reka_backend::installed::scan_root(std::path::Path::new(&r))?;
+            for g in found {
+                if !out
+                    .iter()
+                    .any(|x: &reka_backend::installed::Installed| x.folder == g.folder)
+                {
+                    out.push(g);
+                }
             }
         }
-    }
-    reka_backend::installed::enrich(&mut out);
-    Ok(out)
+        reka_backend::installed::enrich(&mut out);
+        Ok(out)
+    })
+    .await
 }
 
 /// Add one existing game folder to the library (writes its sidecar).
@@ -213,12 +242,15 @@ async fn import_folder(
     folder: String,
     title: Option<String>,
 ) -> Result<reka_backend::installed::Installed, Error> {
-    let mut added = reka_backend::installed::add_folder(
-        std::path::Path::new(&folder),
-        title.as_deref().unwrap_or(""),
-    )?;
-    reka_backend::installed::enrich(std::slice::from_mut(&mut added));
-    Ok(added)
+    off_runtime("import", move || {
+        let mut added = reka_backend::installed::add_folder(
+            std::path::Path::new(&folder),
+            title.as_deref().unwrap_or(""),
+        )?;
+        reka_backend::installed::enrich(std::slice::from_mut(&mut added));
+        Ok(added)
+    })
+    .await
 }
 
 /// Ask Steam (not Reka) to launch one of its own games. The URI is

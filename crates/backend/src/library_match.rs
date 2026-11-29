@@ -129,6 +129,12 @@ fn is_version(token: &str) -> bool {
     false
 }
 
+/// True for `0`, `1` or `01`: the numbers a version starts with. A sequel is
+/// numbered 2 or higher, so a run that starts this way is a version alone.
+fn starts_a_version(token: &str) -> bool {
+    token.parse::<u64>().is_ok_and(|n| n <= 1)
+}
+
 /// The same key as `fold`, with packer and build tokens dropped. Only ever
 /// tried after the exact key misses, so a title that legitimately carries one
 /// of these words keeps matching on its full name first.
@@ -169,21 +175,37 @@ pub fn fold_bare(raw: &str) -> Option<String> {
                 }
             }
         }
-        // Folding turns a dotted version `1.2.3` into three separate tokens. A
-        // run of two or more bare numbers is a version, so it goes. A lone
-        // number names the instalment and stays: `Portal 2` must not fall back
-        // to `Portal`, unless a version marker just preceded it.
+        // Folding turns a dotted version `1.2.3` into three separate tokens, and
+        // it welds an instalment number to the version after it: `Portal 2
+        // 1.0.2` becomes `portal 2 1 0 2`. A lone number names the instalment
+        // and stays, so `Portal 2` never falls back to `Portal`.
+        //
+        // In a run of two or more, the first number is the instalment unless
+        // it is 0 or 1, which is how versions start and sequels do not. So
+        // `Some Game 1.2.3` drops the whole run, while `Portal 2 1.0.2` keeps
+        // `2` and `Cyberpunk 2077 2.1` keeps `2077`. A run that opens the
+        // title is part of the name (`1-2-Switch`) and stays whole.
         if is_numbered(token) {
             let mut run = 1;
             while tokens.get(i + run).is_some_and(|t| is_numbered(t)) {
                 run += 1;
             }
-            if run >= 2 || trailing {
+            if trailing {
+                i += run;
+                continue;
+            }
+            if run >= 2 && !kept.is_empty() {
+                if !starts_a_version(token) {
+                    kept.push(token);
+                }
                 i += run;
                 continue;
             }
         }
         kept.push(token);
+        // A version marker only swallows the numbers right after it. Once a
+        // word comes back, a later number is part of the title again.
+        trailing = false;
         i += 1;
     }
     (!kept.is_empty()).then(|| kept.join("_"))
@@ -396,6 +418,36 @@ mod tests {
         assert_eq!(id_of("Portal_2"), Some(3));
         assert_eq!(id_of("portal_2_v1.0"), Some(3));
         assert_eq!(id_of("grand_theft_auto_v"), Some(4));
+    }
+
+    #[test]
+    fn a_sequel_with_a_bare_version_keeps_its_number() {
+        // `2 1.0.2` folds to one run of numbers. Dropping all of it pointed
+        // the sequel at the first game.
+        assert_eq!(id_of("Portal 2 1.0.2"), Some(3));
+        assert_eq!(id_of("portal_2_1_0_2"), Some(3));
+        assert_eq!(id_of("Some Game 2 1.0.5"), Some(8));
+        // A sequel the index does not have must not borrow the first game.
+        assert_eq!(id_of("Some Game 3 1.0"), None);
+        assert_eq!(id_of("Portal 4 2.0"), None);
+        // A version starting at 0 or 1 is a version, with nothing to keep.
+        assert_eq!(id_of("Some Game 0.9"), Some(1));
+        assert_eq!(id_of("Some Game 1.0.0.4"), Some(1));
+    }
+
+    #[test]
+    fn a_version_marker_swallows_only_the_numbers_after_it() {
+        // `v1` drops the `0` that follows it, not a number after a later word.
+        assert_eq!(
+            fold_bare("some_game_v1_0_part_2").unwrap(),
+            "some_game_part_2"
+        );
+    }
+
+    #[test]
+    fn numbers_that_open_a_title_stay() {
+        assert_eq!(fold_bare("1-2-Switch").unwrap(), "1_2_switch");
+        assert_eq!(fold_bare("Cyberpunk 2077 2.1").unwrap(), "cyberpunk_2077");
     }
 
     #[test]

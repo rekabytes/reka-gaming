@@ -203,13 +203,20 @@ pub(crate) fn find_raw(id: &str) -> Result<(usize, RawGame)> {
         })
 }
 
-/// Every index title, keyed for folder-name matching. Empty when the index
-/// cannot be read, so a scan with no network still lists games. Called only
-/// through `with_titles`, which decides how often it may run.
+/// Every index title, keyed for folder-name matching. Empty when no index can
+/// be read at all. Called only through `with_titles`, which decides how often
+/// it may run.
+///
+/// Offline, a fresh read fails, so the copy on disk is used however old it is.
+/// Titles and app ids barely change, and an old table beats no art at all.
 fn titles_by_folder_name() -> crate::library_match::Titles {
     let mut out = crate::library_match::Titles::new();
-    let Ok(index) = load_index(Duration::from_secs(60 * 30)) else {
-        return out;
+    let index = match load_index(Duration::from_secs(60 * 30)) {
+        Ok(index) => index,
+        Err(_) => match stale_index() {
+            Some(index) => index,
+            None => return out,
+        },
     };
     for game in ranked(index.games) {
         let Some(app_id) = game.steam_app_id else {
@@ -218,6 +225,12 @@ fn titles_by_folder_name() -> crate::library_match::Titles {
         out.insert(&game.game, app_id, &game.game_id);
     }
     out
+}
+
+/// The index on disk, whatever its age. None when there is no readable copy.
+fn stale_index() -> Option<RawIndex> {
+    let bytes = std::fs::read(cache_dir().ok()?.join("index.json")).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// How long a title table stays current. The index on disk refreshes every 30
@@ -232,13 +245,17 @@ const TITLES_BACKOFF: Duration = Duration::from_secs(60);
 
 /// The last table built, and when it may next be rebuilt. An empty table is a
 /// failed read rather than an answer, so it is retried sooner and the previous
-/// good table is kept in the meantime: offline, cards keep the art they had.
+/// good table is kept in the meantime.
 struct TitlesCache {
     titles: crate::library_match::Titles,
     next_attempt: std::time::Instant,
 }
 
 static TITLES: std::sync::OnceLock<std::sync::Mutex<TitlesCache>> = std::sync::OnceLock::new();
+
+/// Set by `refresh` so the next read rebuilds the table. A flag rather than a
+/// lock: `refresh` must not wait behind a build that is fetching the index.
+static TITLES_STALE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn titles_cache() -> &'static std::sync::Mutex<TitlesCache> {
     TITLES.get_or_init(|| {
@@ -254,6 +271,11 @@ fn titles_cache() -> &'static std::sync::Mutex<TitlesCache> {
 /// `catalog_cover` runs for every card and a library scan for every folder, so
 /// neither may re-read and re-parse the index each time.
 ///
+/// The lock is held while a rebuild runs, so callers that arrive meanwhile wait
+/// for that one build instead of each fetching the index. That wait can last
+/// as long as the fetch, so call this only from a blocking thread, never on
+/// the async runtime: the desktop commands wrap it in `spawn_blocking`.
+///
 /// A poisoned lock still yields the table: the data inside is sound, and losing
 /// art is worse than a stalled refresh.
 pub fn with_titles<T>(f: impl FnOnce(&crate::library_match::Titles) -> T) -> T {
@@ -262,7 +284,8 @@ pub fn with_titles<T>(f: impl FnOnce(&crate::library_match::Titles) -> T) -> T {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     };
-    if std::time::Instant::now() >= guard.next_attempt {
+    let stale = TITLES_STALE.swap(false, std::sync::atomic::Ordering::AcqRel);
+    if stale || std::time::Instant::now() >= guard.next_attempt {
         let built = titles_by_folder_name();
         let gap = if built.is_empty() {
             TITLES_BACKOFF
@@ -572,12 +595,10 @@ pub fn cover(app_id: u64, art: Art) -> Result<Option<String>> {
 
 /// Drop the cached index so the next read refetches. Covers are kept.
 pub fn refresh() -> Result<()> {
-    // The title table is built from the index, so it must go with it. Clearing
-    // it also drops the backoff, so the next read rebuilds straight away.
-    if let Ok(mut guard) = titles_cache().lock() {
-        guard.titles = crate::library_match::Titles::new();
-        guard.next_attempt = std::time::Instant::now();
-    }
+    // The title table is built from the index, so the next read rebuilds it,
+    // skipping any backoff. The old table stays until a new one is built, so
+    // a refresh while offline does not blank the Library's art.
+    TITLES_STALE.store(true, std::sync::atomic::Ordering::Release);
     let path = cache_dir()?.join("index.json");
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| {
