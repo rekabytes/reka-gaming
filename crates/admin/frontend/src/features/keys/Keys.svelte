@@ -19,7 +19,7 @@
   let label = $state("");
   let count = $state("1");
   let days = $state("");
-  let devices = $state("3");
+  let devices = $state("1");
   let creating = $state(false);
   let createError = $state(null);
   let made = $state([]);
@@ -96,7 +96,7 @@
   <h1>Keys</h1>
   {#if overview}
     <p class="dim">
-      {overview.users} accounts, {overview.devices} signed-in PCs. Activation is
+      {overview.users} accounts, {overview.banned} banned, {overview.alerts_7d} sharing alerts this week. Activation is
       {overview.activation_required ? "required" : "off (REKA_ACTIVATION_REQUIRED is false)"}.
     </p>
   {/if}
@@ -116,7 +116,7 @@
     <div class="wide"><Field id="label" label="Label" placeholder="Discord giveaway" bind:value={label} /></div>
     <Field id="count" label="How many" bind:value={count} />
     <Field id="days" label="Days after use" hint="Empty: never expires" bind:value={days} />
-    <Field id="devices" label="PCs per account" bind:value={devices} />
+    <Field id="devices" label="PCs per key" hint="1 locks the key to one PC" bind:value={devices} />
     <div class="submit"><Button type="submit" disabled={creating}>{creating ? "Creating…" : "Create"}</Button></div>
   </form>
   <ErrorNote error={createError} />
@@ -156,7 +156,7 @@
           <td>{who(k)}</td>
           <td>{day(k.redeemed_at)}</td>
           <td>{expiry(k)}</td>
-          <td>{k.redeemed_at ? k.devices : "-"}/{k.max_devices}</td>
+          <td>{k.devices}/{k.max_devices}</td>
         </tr>
       {/each}
     </tbody>

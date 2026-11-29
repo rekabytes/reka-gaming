@@ -33,7 +33,11 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/admin/v1/keys", get(list_keys).post(create_keys))
         .route("/admin/v1/keys/{id}", get(show_key))
         .route("/admin/v1/keys/{id}/revoke", post(revoke_key))
+        .route("/admin/v1/keys/{id}/reset-pcs", post(reset_pcs))
         .route("/admin/v1/users", get(users))
+        .route("/admin/v1/users/{id}/ban", post(ban))
+        .route("/admin/v1/users/{id}/unban", post(unban))
+        .route("/admin/v1/alerts", get(alerts))
         .route("/admin/v1/audit", get(audit))
         .route_layer(middleware::from_fn_with_state(state, authorize));
     Router::new()
@@ -227,9 +231,19 @@ async fn overview(State(state): State<AppState>) -> Result<Json<Value>, ApiError
             .bind(now())
             .fetch_one(&state.pool)
             .await?;
+    let alerts: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM device_alerts WHERE created_at > $1")
+            .bind(now() - 7 * 86400)
+            .fetch_one(&state.pool)
+            .await?;
+    let banned: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE banned_at IS NOT NULL")
+        .fetch_one(&state.pool)
+        .await?;
     Ok(Json(json!({
         "users": users,
         "devices": devices,
+        "alerts_7d": alerts,
+        "banned": banned,
         "activation_required": state.config.activation_required,
         "keys": {
             "total": rows.len(),
@@ -283,7 +297,7 @@ async fn create_keys(
         ));
     }
     let count = request.count.unwrap_or(1);
-    let devices = request.devices.unwrap_or(3);
+    let devices = request.devices.unwrap_or(1);
     if !(1..=500).contains(&count)
         || !(1..=50).contains(&devices)
         || request.days.is_some_and(|d| !(1..=36500).contains(&d))
@@ -316,7 +330,7 @@ async fn show_key(
         "key": key_json(&row),
         "devices": devices
             .iter()
-            .map(|(name, last)| json!({ "name": name, "last_active": last }))
+            .map(|(name, machine, last)| json!({ "name": name, "machine": machine, "last_active": last }))
             .collect::<Vec<_>>(),
     })))
 }
@@ -330,6 +344,120 @@ async fn revoke_key(
     }
     record(&state, "key_revoked", &format!("#{id}")).await?;
     Ok(Json(json!({ "revoked": true })))
+}
+
+async fn reset_pcs(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM activation_keys WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    if exists.is_none() {
+        return Err(hidden());
+    }
+    let removed = crate::devices::reset(&mut conn, id).await?;
+    drop(conn);
+    record(&state, "key_pcs_reset", &format!("#{id}, {removed} PCs")).await?;
+    Ok(Json(json!({ "removed": removed })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ban {
+    reason: String,
+}
+
+async fn ban(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(request): Json<Ban>,
+) -> Result<Json<Value>, ApiError> {
+    let reason = request.reason.trim().to_owned();
+    if reason.is_empty() || reason.chars().count() > 200 {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_reason",
+            "Give a reason of up to 200 characters.",
+            "The user sees it in the app, for example \"Key shared with other players\".",
+        ));
+    }
+    let email: Option<Option<String>> = sqlx::query_scalar(
+        "UPDATE users SET banned_at = $2, ban_reason = $3 WHERE id = $1 RETURNING email",
+    )
+    .bind(id)
+    .bind(now())
+    .bind(&reason)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(email) = email else {
+        return Err(hidden());
+    };
+    record(
+        &state,
+        "user_banned",
+        &format!(
+            "{} ({reason})",
+            email.unwrap_or_else(|| format!("user #{id}"))
+        ),
+    )
+    .await?;
+    Ok(Json(json!({ "banned": true })))
+}
+
+async fn unban(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let email: Option<Option<String>> = sqlx::query_scalar(
+        "UPDATE users SET banned_at = NULL, ban_reason = NULL WHERE id = $1 RETURNING email",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(email) = email else {
+        return Err(hidden());
+    };
+    record(
+        &state,
+        "user_unbanned",
+        &email.unwrap_or_else(|| format!("user #{id}")),
+    )
+    .await?;
+    Ok(Json(json!({ "banned": false })))
+}
+
+/// The last 200 sharing alerts, newest first.
+async fn alerts(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let rows = sqlx::query(
+        "SELECT a.id, a.kind, a.machine_id, a.device_name, a.created_at, a.user_id,
+                u.email, u.name, u.banned_at, a.key_id, k.label
+         FROM device_alerts a JOIN users u ON u.id = a.user_id
+         LEFT JOIN activation_keys k ON k.id = a.key_id
+         ORDER BY a.id DESC LIMIT 200",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(json!({
+        "alerts": rows.iter().map(|r| {
+            let machine: String = r.get(2);
+            json!({
+                "id": r.get::<i64, _>(0),
+                "kind": r.get::<String, _>(1),
+                "machine": crate::devices::short(&machine),
+                "device_name": r.get::<String, _>(3),
+                "created_at": r.get::<i64, _>(4),
+                "user_id": r.get::<i64, _>(5),
+                "email": r.get::<Option<String>, _>(6),
+                "name": r.get::<Option<String>, _>(7),
+                "banned": r.get::<Option<i64>, _>(8).is_some(),
+                "key_id": r.get::<Option<i64>, _>(9),
+                "key_label": r.get::<Option<String>, _>(10),
+            })
+        }).collect::<Vec<_>>()
+    })))
 }
 
 #[derive(Deserialize)]
@@ -353,7 +481,8 @@ async fn users(
         "SELECT u.id, u.name, u.email, u.email_verified, u.first_sign_in, u.last_sign_in,
                 (SELECT count(*) FROM device_sessions s WHERE s.user_id = u.id AND s.expires_at > $1),
                 (SELECT max(last_active) FROM device_sessions s WHERE s.user_id = u.id),
-                k.label, k.expires_at
+                k.label, k.expires_at, u.banned_at, u.ban_reason,
+                (SELECT count(*) FROM device_alerts a WHERE a.user_id = u.id)
          FROM users u
          LEFT JOIN LATERAL (
            SELECT label, expires_at FROM activation_keys
@@ -384,6 +513,9 @@ async fn users(
                     "label": label,
                     "expires_at": r.get::<Option<i64>, _>(9),
                 })),
+                "banned_at": r.get::<Option<i64>, _>(10),
+                "ban_reason": r.get::<Option<String>, _>(11),
+                "alerts": r.get::<Option<i64>, _>(12).unwrap_or(0),
             })
         })
         .collect();

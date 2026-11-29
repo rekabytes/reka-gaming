@@ -17,8 +17,8 @@ app: `packages/backend/src/api/accounts/hibiscus.rs` in Rooxcode and
    issuer's authorization endpoint with PKCE (S256), `state` and `nonce`.
 3. The user signs in. The browser comes back to the loopback port with a
    code. The app checks `state` and ignores callbacks that do not match.
-4. The app posts the code, the PKCE verifier, the nonce, the redirect URI and
-   a device name to `POST /v1/auth/session`.
+4. The app posts the code, the PKCE verifier, the nonce, the redirect URI, a
+   device name and this PC's machine ID to `POST /v1/auth/session`.
 5. The server redeems the code with the issuer. It verifies the ID token
    (signature from JWKS, issuer, audience, nonce and `at_hash`) and reads
    userinfo. It saves or updates the user, keyed by issuer and `sub`, never
@@ -33,6 +33,13 @@ app: `packages/backend/src/api/accounts/hibiscus.rs` in Rooxcode and
 The ID token and the issuer's tokens never leave the server. The app never
 holds database credentials.
 
+The machine ID identifies the PC. The app reads the operating system's ID
+(`IOPlatformUUID` from `ioreg` on macOS, `MachineGuid` from the registry on
+Windows) and sends only a salted SHA-256 of it, 64 hex characters. It does not
+use the MAC address, which macOS and Windows randomise on Wi-Fi and which
+changes with VPNs and network adapters. The code is `machine_id` in
+`crates/backend/src/account.rs`.
+
 ## API
 
 Every route except `/health` is under `/v1`. Each failure has the same shape:
@@ -42,15 +49,21 @@ Every route except `/health` is under `/v1`. Each failure has the same shape:
 | --- | --- |
 | `GET /health` | Returns `ok`. |
 | `GET /v1/auth` | Returns `enabled` and `activation_required`, plus `issuer` and `client_id` when sign-in is on. |
-| `POST /v1/auth/session` | Takes `code`, `code_verifier`, `nonce`, `redirect_uri` and `device_name`. Returns `access_token`, `refresh_token`, `token_type` and `expires_in`. |
+| `POST /v1/auth/session` | Takes `code`, `code_verifier`, `nonce`, `redirect_uri`, `device_name` and `machine_id`. Returns `access_token`, `refresh_token`, `token_type` and `expires_in`. A banned account gets `403 account_banned`. |
 | `POST /v1/auth/refresh` | Takes `refresh_token`. Rotates both tokens. |
 | `POST /v1/auth/sign-out` | Takes `refresh_token`, current or already rotated, and ends that device session. |
-| `GET /v1/me` | Needs `Authorization: Bearer <access_token>`. Returns `id`, `name`, `email`, `email_verified`, `picture`, `device_name`, `first_sign_in`, `last_sign_in` and `activation`, which is null until a key is redeemed. |
+| `GET /v1/me` | Needs `Authorization: Bearer <access_token>`. Returns `id`, `name`, `email`, `email_verified`, `picture`, `device_name`, `first_sign_in`, `last_sign_in`, `activation` (null until a key is redeemed) and `device_blocked` (true when the key is bound to other PCs). |
 | `POST /v1/activate` | Needs the bearer token. Takes `key`. Redeems it and returns the account. |
+
+Every request with a bearer token also sends the PC's machine ID in the
+`x-reka-machine` header. A session belongs to the PC that signed in. If its
+tokens arrive with a different machine ID, or none, the server ends the
+session and records a `copied_session` alert.
 
 A `401` with `session_expired` means the access token expired but the device
 is still signed in: refresh, then send again. A `401` with `sign_in_required`
-means the user has to sign in again.
+means the user has to sign in again. A `403` with `account_banned` means the
+admin banned the account; the message carries the reason.
 
 Refresh tokens rotate. If the app lost a refresh response, it can replay the
 old token within 60 seconds and gets a new pair. A replay after that is
@@ -76,7 +89,10 @@ admin domain and sign in with `ADMIN_USERNAME` and `ADMIN_PASSWORD`. The
 console lists keys and who used them, creates keys, revokes them, lists users
 and shows an audit log.
 
-The same actions also work as commands inside the api container. They use
+The console also shows sharing alerts, bans and unbans accounts, and resets
+the PCs bound to a key. See "One PC per key" below.
+
+The key actions also work as commands inside the api container. They use
 `DATABASE_URL`, so they need no admin login:
 
 ```sh
@@ -90,11 +106,13 @@ docker compose -f compose.production.yaml exec api reka-api keys revoke 12
 - `create` prints each key once, like `REKA-7KQ2-M9XD-4HTP-W3NB`. The database
   keeps only its SHA-256 hash, so save the printed keys. `--days` is how long
   an activation lasts after the user redeems the key. Leave it out for no end
-  date. `--devices` sets how many PCs one account may use at once (default 3).
+  date. `--devices` sets how many PCs the key may be used on (default 1).
 - `list` shows every key with its status (`unused`, `active`, `expired` or
   `revoked`), the account that used it, the activation and expiry dates, and
-  the PCs in use. Add a status, part of a label or part of an email to filter.
-- `show` adds the names of the signed-in PCs and when each was last seen.
+  the PCs bound to it. Add a status, part of a label or part of an email to
+  filter.
+- `show` adds the PCs the key is bound to, with the first 8 characters of each
+  machine ID and when each was last seen.
 - `revoke` stops a key. The account stays signed in but is no longer
   activated, and the app locks on its next check.
 
@@ -105,16 +123,48 @@ docker compose -f compose.production.yaml exec api reka-api keys revoke 12
 - An account that is already activated keeps its activation, and a second key
   it types is not used up.
 - After 5 wrong keys in 10 minutes, the account must wait.
-- When an activated account signs in on more PCs than the key allows, the PC
-  that was idle longest is signed out.
+- A key is bound to the PCs that use it, up to its PC limit. See "One PC per
+  key".
 - Typing is forgiving. Case, spaces, dashes and the `REKA` prefix do not
   matter, and O, I and L read as 0 and 1.
+
+### One PC per key
+
+A key works on its PC limit of PCs, 1 by default. The logic is in
+`crates/api/src/devices.rs`.
+
+- The PC that redeems the key is bound to it. With a limit above 1, the next
+  PCs that open Reka with the account are bound until the limit is reached.
+- The same account on a PC past the limit can sign in, but `GET /v1/me`
+  returns `device_blocked: true` and the app stays on "Your key is in use on
+  another PC". The bound PC keeps working. The server records a `second_pc`
+  alert.
+- A copied `account.json` used on another PC ends that session and records a
+  `copied_session` alert.
+- The server records at most one alert a day per account, PC and kind.
+- When a user changes computers, the admin presses Reset PCs on the key's
+  page. The next PC that opens Reka with that account is bound instead.
+
+### Bans
+
+The admin bans an account from the Users or Alerts page with a reason, which
+the user sees. A banned account:
+
+- gets `403 account_banned` on every request, with the reason in the message;
+- cannot sign in again;
+- sees "Reka is blocked for this account" in the app, even when activation is
+  not required, and even offline, because the app saves the ban.
+
+Unban restores the account. Bans, unbans and PC resets go into the admin's
+audit log.
 
 ### In the app
 
 At launch the app calls `account_gate`. When the server requires activation,
 setup comes first, then a sign-in screen, then a key screen, then the tabs.
-Account shows the activation and its end date.
+A banned account sees the ban screen instead, and a PC the key is not bound to
+sees the "in use on another PC" screen. Account shows the activation and its
+end date.
 
 The app remembers that the server requires activation, so blocking the server
 does not unlock it. Without the server, a saved activation keeps working for 7
@@ -126,8 +176,9 @@ from the Ascendara index, so they need to move behind the API before the keys
 protect them.
 
 `POST /v1/activate` takes `{"key": "..."}` with `Authorization: Bearer`, and
-returns the account as `GET /v1/me` does. Failures use the codes
-`key_not_found`, `key_in_use`, `key_inactive` and `too_many_attempts`.
+returns the account as `GET /v1/me` does. It binds the key to the redeeming
+PC. Failures use the codes `key_not_found`, `key_in_use`, `key_inactive` and
+`too_many_attempts`.
 
 ## Tables
 
@@ -136,12 +187,17 @@ returns the account as `GET /v1/me` does. Failures use the codes
 - `users`: issuer, subject, name, email, email_verified, picture, and the
   first and last sign-in times. Unique on issuer and subject.
 - `device_sessions`: one row per signed-in copy of the app, with the token
-  hashes and expiry times.
+  hashes, expiry times and the PC's machine ID.
 - `used_refresh_tokens`: rotated refresh tokens, for the replay rule.
 - `activation_keys`: one row per key: hash, label, device limit, days, who
   redeemed it and when, expiry and revocation. From
   `0002_activation_keys.sql`.
 - `activation_attempts`: wrong keys, for the 5-per-10-minutes limit.
+- `key_machines`: the PCs each key is bound to. From `0004_device_lock.sql`,
+  which also adds `users.banned_at` and `users.ban_reason`.
+- `device_alerts`: `second_pc` and `copied_session` alerts for the admin.
+- `admin_sessions` and `audit`: the admin console's sessions and log. From
+  `0003_admin.sql`.
 
 ## Run it locally
 
@@ -223,9 +279,10 @@ Without that variable they are skipped, as they are in CI.
 
 ## Not done yet
 
-- Nobody has signed in or redeemed a key end to end against
-  `auth.reka-bytes.my`. The
-  `reka-gaming` client is not registered there yet.
+- The Windows machine ID (`reg query ... MachineGuid`) is tested only against
+  sample output. Nobody has run it on Windows.
+- Sessions from apps older than the PC lock have no machine ID, so the
+  copied-sign-in check skips them until the user signs in again.
 - The tests do not cover the issuer half (redeeming the code and checking the
   ID token). Rooxcode tests that half with a mock issuer that signs tokens.
 - The image is built for linux/amd64 only. An arm64 server needs a

@@ -9,6 +9,10 @@ test("the gate picks the step before the tabs", () => {
   assert.equal(stage({ locked: true, stale: true, me: { email: "a" } }), "offline");
   assert.equal(stage({ locked: true, stale: false, me: null }), "sign-in");
   assert.equal(stage({ locked: true, stale: false, me: { email: "a" } }), "key");
+  assert.equal(stage({ locked: true, stale: false, blocked: true, me: { email: "a" } }), "blocked");
+  assert.equal(stage({ locked: true, banned: "This account is banned: shared", me: { email: "a" } }), "banned");
+  // A ban wins over everything else, even offline.
+  assert.equal(stage({ locked: true, stale: true, banned: "x", me: null }), "banned");
 });
 
 test("keys are accepted however they are typed", () => {

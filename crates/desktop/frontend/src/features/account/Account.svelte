@@ -146,7 +146,9 @@
           {:else if me}
             <p class="value">{me.name || me.email || "Signed in"}</p>
             {#if me.name && me.email}<p class="dim">{me.email}</p>{/if}
-            {#if me.activation}
+            {#if me.activation && me.device_blocked}
+              <p class="dim">Your key is bound to another PC.</p>
+            {:else if me.activation}
               <StatusLine tone="good">{activationText(me.activation)}</StatusLine>
             {:else if gate?.required}
               <p class="dim">Not activated yet.</p>

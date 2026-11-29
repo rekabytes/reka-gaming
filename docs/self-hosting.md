@@ -121,11 +121,19 @@ https://<admin domain>/login?key=<ADMIN_URL_KEY>
 Without the right key the page is 404. Sign in with the username and password
 from `crates/api/.env`. The console has these pages:
 
-- Keys: counts by status, a form that creates keys and shows them once, and
-  every key with the account that used it. Search by status, label or email.
-- A page per key: the account, its signed-in PCs, and Revoke.
-- Users: every account that has signed in, with its activation.
-- Audit: the last 100 admin sign-ins, key creations and revocations.
+- Keys: counts by status, banned accounts and this week's sharing alerts, a
+  form that creates keys and shows them once, and every key with the account
+  that used it. New keys allow 1 PC unless you set more. Search by status,
+  label or email.
+- A page per key: the account, the PCs the key is bound to, Reset PCs (for a
+  user who changed computers) and Revoke.
+- Users: every account that has signed in, with its activation, ban status
+  and alert count. Ban an account with a reason the user sees, or unban it.
+- Alerts: possible key sharing, a key used on a second PC or a sign-in copied
+  to another PC, with a Ban button on each. `docs/accounts.md` explains the
+  rules.
+- Audit: the last 100 admin sign-ins, key creations, revocations, PC resets,
+  bans and unbans.
 
 The URL key can end up in browser history and proxy logs. Do not share it.
 `reka-api keys list` and the other `keys` commands still work inside the api

@@ -27,6 +27,19 @@ pub struct SessionRequest {
     pub nonce: String,
     pub redirect_uri: String,
     pub device_name: String,
+    /// The PC, as `machine_id_hash` makes it. 64 lowercase hex characters.
+    pub machine_id: String,
+}
+
+/// The header that carries the PC's machine ID on every signed-in request.
+pub const MACHINE_HEADER: &str = "x-reka-machine";
+
+/// Whether `value` is a machine ID as the app sends it: 64 lowercase hex.
+pub fn valid_machine_id(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// `POST /v1/auth/refresh` and `POST /v1/auth/sign-out`.
@@ -62,6 +75,10 @@ pub struct Me {
     /// been revoked.
     #[serde(default)]
     pub activation: Option<Activation>,
+    /// The account is activated, but this PC is not one the key is bound to.
+    /// The app stays locked here, and the admin sees an alert.
+    #[serde(default)]
+    pub device_blocked: bool,
 }
 
 /// An account's current activation.
@@ -104,6 +121,8 @@ pub mod codes {
     pub const KEY_INACTIVE: &str = "key_inactive";
     /// Too many wrong keys in a short time.
     pub const TOO_MANY_ATTEMPTS: &str = "too_many_attempts";
+    /// The admin banned the account. The message carries the reason.
+    pub const ACCOUNT_BANNED: &str = "account_banned";
 }
 
 #[cfg(test)]
@@ -129,11 +148,20 @@ mod tests {
         let old = r#"{"id":"1","name":null,"email":"a@b.c","email_verified":true,"picture":null,"device_name":"Mac","first_sign_in":1,"last_sign_in":2}"#;
         let me: Me = serde_json::from_str(old).unwrap();
         assert!(me.activation.is_none());
+        assert!(!me.device_blocked);
+    }
+
+    #[test]
+    fn machine_ids_are_64_lowercase_hex() {
+        assert!(valid_machine_id(&"a1".repeat(32)));
+        assert!(!valid_machine_id(&"A1".repeat(32)));
+        assert!(!valid_machine_id(&"a1".repeat(31)));
+        assert!(!valid_machine_id(&"zz".repeat(32)));
     }
 
     #[test]
     fn a_session_request_rejects_unknown_fields() {
-        let body = r#"{"code":"c","code_verifier":"v","nonce":"n","redirect_uri":"r","device_name":"d","extra":1}"#;
+        let body = r#"{"code":"c","code_verifier":"v","nonce":"n","redirect_uri":"r","device_name":"d","machine_id":"m","extra":1}"#;
         assert!(serde_json::from_str::<SessionRequest>(body).is_err());
     }
 }

@@ -50,6 +50,10 @@ struct Stored {
     /// Unix seconds when the server last confirmed `me`.
     #[serde(default)]
     checked: i64,
+    /// The server's message when the admin banned the account. Kept so the
+    /// app stays locked offline too.
+    #[serde(default)]
+    banned: Option<String>,
 }
 
 fn now() -> i64 {
@@ -78,6 +82,73 @@ fn random() -> Result<String> {
 
 fn challenge(verifier: &str) -> String {
     base64url(&Sha256::digest(verifier.as_bytes()))
+}
+
+// ---------- this PC ----------
+
+/// Pull `IOPlatformUUID` out of `ioreg -rd1 -c IOPlatformExpertDevice`.
+fn parse_ioreg(text: &str) -> Option<String> {
+    let line = text.lines().find(|l| l.contains("\"IOPlatformUUID\""))?;
+    let value = line.split('=').nth(1)?.trim().trim_matches('"').trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// Pull `MachineGuid` out of
+/// `reg query HKLM\SOFTWARE\Microsoft\Cryptography /v MachineGuid`.
+fn parse_reg(text: &str) -> Option<String> {
+    let line = text
+        .lines()
+        .find(|l| l.trim_start().starts_with("MachineGuid"))?;
+    let value = line.split_whitespace().last()?;
+    (value.len() >= 32).then(|| value.to_owned())
+}
+
+/// The operating system's ID for this PC, before hashing. It survives
+/// reinstalling Reka and does not change with the network, unlike a MAC
+/// address, which macOS and Windows randomise on Wi-Fi.
+fn raw_machine_id() -> Option<String> {
+    use std::process::Command;
+    if cfg!(windows) {
+        let out = Command::new("reg")
+            .args([
+                "query",
+                r"HKLM\SOFTWARE\Microsoft\Cryptography",
+                "/v",
+                "MachineGuid",
+                "/reg:64",
+            ])
+            .output()
+            .ok()?;
+        parse_reg(&String::from_utf8_lossy(&out.stdout))
+    } else {
+        let out = Command::new("ioreg")
+            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+            .output()
+            .ok()?;
+        parse_ioreg(&String::from_utf8_lossy(&out.stdout))
+    }
+}
+
+/// What the server sees of this PC: a salted SHA-256 of the OS machine ID, as
+/// 64 lowercase hex characters. The raw ID never leaves the PC.
+fn hash_machine(raw: &str) -> String {
+    let digest = Sha256::digest(format!(
+        "reka-gaming-machine-v1:{}",
+        raw.trim().to_lowercase()
+    ));
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// This PC's machine ID for the server, worked out once per run.
+pub fn machine_id() -> Result<String> {
+    static ID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ID.get_or_init(|| raw_machine_id().map(|raw| hash_machine(&raw)))
+        .clone()
+        .ok_or_else(|| {
+            let mut error = Error::new(Code::Internal, "Reka could not identify this PC.");
+            error.action = "Restart Reka. If it keeps happening, contact the Reka admin.".into();
+            error
+        })
 }
 
 // ---------- storage ----------
@@ -158,11 +229,17 @@ fn call(
     body: Option<String>,
 ) -> Result<(u16, String)> {
     let agent = agent(20);
+    // The server ties each session to the PC that signed in, so every signed-in
+    // request says which PC it comes from.
+    let machine = bearer.and_then(|_| machine_id().ok());
     let mut response = match (method, body) {
         ("POST", body) => {
             let mut request = agent.post(url).header("content-type", "application/json");
             if let Some(token) = bearer {
                 request = request.header("authorization", format!("Bearer {token}"));
+            }
+            if let Some(machine) = &machine {
+                request = request.header(reka_db::account::MACHINE_HEADER, machine);
             }
             request.send(body.unwrap_or_default())
         }
@@ -170,6 +247,9 @@ fn call(
             let mut request = agent.get(url);
             if let Some(token) = bearer {
                 request = request.header("authorization", format!("Bearer {token}"));
+            }
+            if let Some(machine) = &machine {
+                request = request.header(reka_db::account::MACHINE_HEADER, machine);
             }
             request.call()
         }
@@ -467,6 +547,7 @@ pub fn sign_in() -> Result<Me> {
         nonce,
         redirect_uri: redirect,
         device_name: device_name(),
+        machine_id: machine_id()?,
     })
     .map_err(|e| {
         Error::new(Code::Internal, "Reka could not finish sign-in.").with_detail(e.to_string())
@@ -482,14 +563,27 @@ pub fn sign_in() -> Result<Me> {
             "The account server sent an invalid session.",
         ));
     }
-    let me = fetch_me(&api, &session.access_token)?
-        .ok_or_else(|| Error::new(Code::Io, "The new session was refused right away."))?;
+    let me = match fetch_me(&api, &session.access_token)? {
+        MeReply::Me(me) => me,
+        MeReply::Banned(message) => {
+            let mut error = Error::new(Code::InvalidInput, message);
+            error.action = "Contact the Reka admin if you think this is a mistake.".into();
+            return Err(error);
+        }
+        MeReply::SignedOut => {
+            return Err(Error::new(
+                Code::Io,
+                "The new session was refused right away.",
+            ))
+        }
+    };
     write(&Stored {
         access: session.access_token,
         refresh: session.refresh_token,
         expires: now() + session.expires_in,
         me: me.clone(),
         checked: now(),
+        banned: None,
     })?;
     Ok(me)
 }
@@ -500,11 +594,29 @@ pub fn cancel_sign_in() {
 }
 
 /// `GET /v1/me`. Ok(None) means the session is gone.
-fn fetch_me(api: &str, access: &str) -> Result<Option<Me>> {
+/// What `GET /v1/me` said.
+enum MeReply {
+    Me(Me),
+    SignedOut,
+    /// The admin banned the account; the server's message has the reason.
+    Banned(String),
+}
+
+/// Read a 403 that means the account is banned.
+fn banned_message(status: u16, text: &str) -> Option<String> {
+    let failure: ApiFailure = serde_json::from_str(text).ok()?;
+    (status == 403 && failure.code == reka_db::account::codes::ACCOUNT_BANNED)
+        .then_some(failure.message)
+}
+
+fn fetch_me(api: &str, access: &str) -> Result<MeReply> {
     let (status, text) = call("GET", &format!("{api}/v1/me"), Some(access), None)?;
+    if let Some(message) = banned_message(status, &text) {
+        return Ok(MeReply::Banned(message));
+    }
     match status {
-        200 => parse(&text).map(Some),
-        401 => Ok(None),
+        200 => parse(&text).map(MeReply::Me),
+        401 => Ok(MeReply::SignedOut),
         _ => Err(api_error(status, &text)),
     }
 }
@@ -525,6 +637,7 @@ fn refresh(api: &str, stored: &Stored) -> Result<Option<Stored>> {
                 expires: now() + session.expires_in,
                 me: stored.me.clone(),
                 checked: stored.checked,
+                banned: stored.banned.clone(),
             };
             write(&next)?;
             Ok(Some(next))
@@ -551,6 +664,11 @@ pub struct Gate {
     pub offline: bool,
     /// Offline for longer than the grace period.
     pub stale: bool,
+    /// The admin banned the account: the server's message with the reason.
+    /// The app is locked whether or not activation is required.
+    pub banned: Option<String>,
+    /// Activated, but this PC is not one the key is bound to.
+    pub blocked: bool,
     pub locked: bool,
 }
 
@@ -601,15 +719,25 @@ pub fn is_active(me: &Me, at: i64) -> bool {
 }
 
 /// Decide the launch screen from what the server and the saved file said.
-fn decide(required: bool, me: Option<Me>, offline: bool, checked: i64, at: i64) -> Gate {
+fn decide(
+    required: bool,
+    me: Option<Me>,
+    banned: Option<String>,
+    offline: bool,
+    checked: i64,
+    at: i64,
+) -> Gate {
     let stale = offline && me.is_some() && at - checked > OFFLINE_GRACE_SECONDS;
     let active = me.as_ref().is_some_and(|m| is_active(m, at));
+    let blocked = required && me.as_ref().is_some_and(|m| m.device_blocked);
     Gate {
         required,
-        locked: required && (!active || stale),
+        locked: banned.is_some() || (required && (!active || stale || blocked)),
         me,
         offline,
         stale,
+        banned,
+        blocked,
     }
 }
 
@@ -632,24 +760,31 @@ fn check() -> (Option<Stored>, bool) {
     }
     let fetched = match fetch_me(&api, &stored.access) {
         // A 401 can be an access token that just expired: refresh once.
-        Ok(None) => match refresh(&api, &stored) {
+        Ok(MeReply::SignedOut) => match refresh(&api, &stored) {
             Ok(Some(next)) => {
                 stored = next;
                 fetch_me(&api, &stored.access)
             }
-            Ok(None) => Ok(None),
+            Ok(None) => Ok(MeReply::SignedOut),
             Err(e) => Err(e),
         },
         other => other,
     };
     match fetched {
-        Ok(Some(me)) => {
+        Ok(MeReply::Me(me)) => {
             stored.me = me;
+            stored.banned = None;
             stored.checked = now();
             let _ = write(&stored);
             (Some(stored), true)
         }
-        Ok(None) => {
+        Ok(MeReply::Banned(message)) => {
+            stored.banned = Some(message);
+            stored.checked = now();
+            let _ = write(&stored);
+            (Some(stored), true)
+        }
+        Ok(MeReply::SignedOut) => {
             forget();
             (None, true)
         }
@@ -657,14 +792,17 @@ fn check() -> (Option<Stored>, bool) {
     }
 }
 
-/// What to show at launch: the tabs, the sign-in screen or the key screen.
+/// What to show at launch: the tabs, the sign-in screen, the key screen, or
+/// the banned or blocked notice.
 pub fn gate() -> Gate {
     let (required, reached_config) = required();
     let (stored, reached) = check();
     let checked = stored.as_ref().map(|s| s.checked).unwrap_or(0);
+    let banned = stored.as_ref().and_then(|s| s.banned.clone());
     decide(
         required,
         stored.map(|s| s.me),
+        banned,
         !(reached && reached_config),
         checked,
         now(),
@@ -823,6 +961,7 @@ mod tests {
             device_name: "Mac".into(),
             first_sign_in: 0,
             last_sign_in: 0,
+            device_blocked: false,
             activation: expires_at.map(|end| reka_db::account::Activation {
                 label: "Test".into(),
                 activated_at: 0,
@@ -834,29 +973,122 @@ mod tests {
 
     #[test]
     fn the_gate_stays_open_until_the_server_asks_for_keys() {
-        assert!(!decide(false, None, false, 0, 100).locked);
-        assert!(!decide(false, None, true, 0, 100).locked);
+        assert!(!decide(false, None, None, false, 0, 100).locked);
+        assert!(!decide(false, None, None, true, 0, 100).locked);
     }
 
     #[test]
     fn the_gate_needs_a_sign_in_and_a_live_activation() {
         let at = 1_000_000;
-        assert!(decide(true, None, false, at, at).locked);
-        assert!(decide(true, Some(me(None)), false, at, at).locked);
-        assert!(!decide(true, Some(me(Some(None))), false, at, at).locked);
-        assert!(!decide(true, Some(me(Some(Some(at + 10)))), false, at, at).locked);
+        assert!(decide(true, None, None, false, at, at).locked);
+        assert!(decide(true, Some(me(None)), None, false, at, at).locked);
+        assert!(!decide(true, Some(me(Some(None))), None, false, at, at).locked);
+        assert!(!decide(true, Some(me(Some(Some(at + 10)))), None, false, at, at).locked);
         // Expired on this clock, even if the server has not said so yet.
-        assert!(decide(true, Some(me(Some(Some(at - 10)))), true, at, at).locked);
+        assert!(decide(true, Some(me(Some(Some(at - 10)))), None, true, at, at).locked);
     }
 
     #[test]
     fn offline_use_lasts_seven_days_after_the_last_check() {
         let at = 10_000_000;
         let active = || Some(me(Some(None)));
-        let fresh = decide(true, active(), true, at - OFFLINE_GRACE_SECONDS + 60, at);
+        let fresh = decide(
+            true,
+            active(),
+            None,
+            true,
+            at - OFFLINE_GRACE_SECONDS + 60,
+            at,
+        );
         assert!(fresh.offline && !fresh.stale && !fresh.locked);
-        let stale = decide(true, active(), true, at - OFFLINE_GRACE_SECONDS - 60, at);
+        let stale = decide(
+            true,
+            active(),
+            None,
+            true,
+            at - OFFLINE_GRACE_SECONDS - 60,
+            at,
+        );
         assert!(stale.stale && stale.locked);
+    }
+
+    #[test]
+    fn a_ban_locks_the_app_even_when_keys_are_not_required() {
+        let at = 1_000_000;
+        let gate = decide(
+            false,
+            Some(me(Some(None))),
+            Some("This account is banned: shared".into()),
+            false,
+            at,
+            at,
+        );
+        assert!(gate.locked);
+        assert_eq!(
+            gate.banned.as_deref(),
+            Some("This account is banned: shared")
+        );
+    }
+
+    #[test]
+    fn a_pc_the_key_is_not_bound_to_stays_locked() {
+        let at = 1_000_000;
+        let mut blocked = me(Some(None));
+        blocked.device_blocked = true;
+        let gate = decide(true, Some(blocked.clone()), None, false, at, at);
+        assert!(gate.locked && gate.blocked);
+        // Without the activation requirement, the PC lock does not apply.
+        assert!(!decide(false, Some(blocked), None, false, at, at).locked);
+    }
+
+    #[test]
+    fn the_machine_id_is_read_from_the_os_output() {
+        let ioreg = r#"+-o J316sAP  <class IOPlatformExpertDevice>
+    {
+      "IOPlatformSerialNumber" = "ABC123"
+      "IOPlatformUUID" = "1C2D3E4F-0000-1111-2222-333344445555"
+    }"#;
+        assert_eq!(
+            parse_ioreg(ioreg).as_deref(),
+            Some("1C2D3E4F-0000-1111-2222-333344445555")
+        );
+        let reg = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography\r\n    MachineGuid    REG_SZ    8f3c2a10-1b2c-4d5e-9f00-aabbccddeeff\r\n";
+        assert_eq!(
+            parse_reg(reg).as_deref(),
+            Some("8f3c2a10-1b2c-4d5e-9f00-aabbccddeeff")
+        );
+        assert_eq!(parse_ioreg("nothing here"), None);
+        assert_eq!(parse_reg("ERROR: not found"), None);
+    }
+
+    #[test]
+    fn the_server_gets_a_salted_hash_not_the_raw_id() {
+        let raw = "1C2D3E4F-0000-1111-2222-333344445555";
+        let hashed = hash_machine(raw);
+        assert!(reka_db::account::valid_machine_id(&hashed));
+        assert!(!hashed.contains("1c2d3e4f"));
+        // Case and spaces in the OS output do not change it.
+        assert_eq!(hashed, hash_machine(&format!(" {} ", raw.to_lowercase())));
+        assert_ne!(hashed, hash_machine("another-pc"));
+    }
+
+    #[test]
+    fn this_mac_has_a_machine_id() {
+        if cfg!(target_os = "macos") {
+            assert!(reka_db::account::valid_machine_id(&machine_id().unwrap()));
+        }
+    }
+
+    #[test]
+    fn a_banned_reply_is_recognised() {
+        let body =
+            r#"{"code":"account_banned","message":"This account is banned: shared","action":"x"}"#;
+        assert_eq!(
+            banned_message(403, body).as_deref(),
+            Some("This account is banned: shared")
+        );
+        assert_eq!(banned_message(401, body), None);
+        assert_eq!(banned_message(403, "{}"), None);
     }
 
     #[test]

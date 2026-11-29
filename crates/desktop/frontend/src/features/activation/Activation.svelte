@@ -105,6 +105,28 @@
       <div class="mt-6">
         <Button disabled={busy} onclick={retry}>{busy ? "Checking…" : "Try again"}</Button>
       </div>
+    {:else if step === "banned"}
+      <h1>Reka is blocked for this account</h1>
+      <p class="lede">{gate.banned}</p>
+      <p class="dim">Contact the Reka admin if you think this is a mistake.</p>
+      <div class="mt-6 flex gap-2.5">
+        <Button disabled={busy} onclick={retry}>{busy ? "Checking…" : "Check again"}</Button>
+        <Button variant="ghost" disabled={busy} onclick={switchAccount}>Use another account</Button>
+      </div>
+    {:else if step === "blocked"}
+      <h1>Your key is in use on another PC</h1>
+      <p class="lede">
+        Signed in as {gate.me.email || gate.me.name}. Your key works on {gate.me.activation?.max_devices === 1
+          ? "one PC"
+          : `${gate.me.activation?.max_devices ?? 1} PCs`}, and this is not one of them.
+      </p>
+      <p class="dim">
+        Changed computers? Ask the Reka admin to move your key to this PC, then press Check again.
+      </p>
+      <div class="mt-6 flex gap-2.5">
+        <Button disabled={busy} onclick={retry}>{busy ? "Checking…" : "Check again"}</Button>
+        <Button variant="ghost" disabled={busy} onclick={switchAccount}>Use another account</Button>
+      </div>
     {:else if step === "sign-in"}
       <h1>Sign in to start</h1>
       <p class="lede">Sign in with your Reka Bytes account, through Google or GitHub.</p>

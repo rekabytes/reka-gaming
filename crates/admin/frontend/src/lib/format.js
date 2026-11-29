@@ -50,3 +50,20 @@ export function validateCreate({ label, count, days, devices }) {
   if (!whole(devices) || +devices < 1 || +devices > 50) return fail("PCs must be 1 to 50.", "Type a whole number.");
   return null;
 }
+
+/** Check a ban reason. The user sees it in the app. */
+export function validateReason(reason) {
+  const text = String(reason ?? "").trim();
+  if (!text) {
+    return { status: 400, code: "invalid", message: "Give a reason for the ban.", action: "The user sees it in the app, for example \"Key shared with other players\"." };
+  }
+  if (text.length > 200) return { status: 400, code: "invalid", message: "The reason is too long.", action: "Use 200 characters or fewer." };
+  return null;
+}
+
+/** What a sharing alert means, in words. */
+export function alertText(kind) {
+  if (kind === "second_pc") return "Used on a second PC";
+  if (kind === "copied_session") return "Sign-in copied to another PC";
+  return kind;
+}

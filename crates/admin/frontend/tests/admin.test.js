@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { toError, signedOut } from "../src/lib/api.js";
-import { validateCreate, who, expiry } from "../src/lib/format.js";
+import { validateCreate, validateReason, alertText, who, expiry } from "../src/lib/format.js";
 
 test("a server failure keeps its message and next step", () => {
   const e = toError(400, { code: "invalid_label", message: "Give the keys a label.", action: "Type one." });
@@ -36,4 +36,15 @@ test("tables name the account and the end date", () => {
   assert.equal(who({}), "-");
   assert.equal(expiry({ valid_days: 30, redeemed_at: null }), "30 days after use");
   assert.equal(expiry({}), "Never");
+});
+
+test("a ban needs a short reason the user can read", () => {
+  assert.equal(validateReason("Key shared with other players"), null);
+  assert.match(validateReason("   ").message, /reason/);
+  assert.match(validateReason("x".repeat(201)).message, /too long/);
+});
+
+test("alerts read as plain words", () => {
+  assert.equal(alertText("second_pc"), "Used on a second PC");
+  assert.equal(alertText("copied_session"), "Sign-in copied to another PC");
 });

@@ -1,5 +1,5 @@
 <script>
-  // One key: who redeemed it, their signed-in PCs, and Revoke.
+  // One key: who redeemed it, the PCs it is bound to, Reset PCs and Revoke.
   import Card from "../../lib/ui/Card.svelte";
   import Button from "../../lib/ui/Button.svelte";
   import Badge from "../../lib/ui/Badge.svelte";
@@ -14,6 +14,23 @@
   let confirming = $state(false);
   let revoking = $state(false);
   let revokeError = $state(null);
+  let resetting = $state(false);
+  let confirmingReset = $state(false);
+  let resetError = $state(null);
+
+  async function resetPcs() {
+    resetting = true;
+    resetError = null;
+    try {
+      await api(`/keys/${id}/reset-pcs`, { method: "POST", body: {} });
+      confirmingReset = false;
+      await load();
+    } catch (thrown) {
+      resetError = thrown;
+    } finally {
+      resetting = false;
+    }
+  }
 
   async function load() {
     error = null;
@@ -61,19 +78,32 @@
       <dt>Used by</dt><dd>{who(k)}</dd>
       <dt>Activated</dt><dd>{day(k.redeemed_at)}</dd>
       <dt>Expires</dt><dd>{expiry(k)}</dd>
-      <dt>PCs</dt><dd>{k.redeemed_at ? k.devices : 0} of {k.max_devices}</dd>
+      <dt>PCs</dt><dd>{k.devices} of {k.max_devices} bound</dd>
     </dl>
   </Card>
 
-  <h2 class="mt-6">Signed-in PCs</h2>
+  <h2 class="mt-6">Bound PCs</h2>
+  <p class="dim">The key works only on these PCs. Another PC stays locked and shows up in Alerts.</p>
   {#if data.devices.length}
     <ul class="devices">
       {#each data.devices as d}
-        <li><span>{d.name}</span><span class="dim">last seen {moment(d.last_active)}</span></li>
+        <li><span>{d.name} <span class="dim">({d.machine})</span></span><span class="dim">last seen {moment(d.last_active)}</span></li>
       {/each}
     </ul>
+    <div class="mt-3">
+      {#if confirmingReset}
+        <p>Unbind all PCs from key #{k.id}? The next PC that opens Reka with this account is bound instead.</p>
+        <div class="flex gap-2.5">
+          <Button disabled={resetting} onclick={resetPcs}>{resetting ? "Resetting…" : "Reset PCs"}</Button>
+          <Button variant="ghost" disabled={resetting} onclick={() => (confirmingReset = false)}>Keep</Button>
+        </div>
+      {:else}
+        <Button variant="ghost" onclick={() => (confirmingReset = true)}>Reset PCs…</Button>
+      {/if}
+      <ErrorNote error={resetError} />
+    </div>
   {:else}
-    <p class="dim">{k.redeemed_at ? "No PC is signed in to this account now." : "Nobody has used this key yet."}</p>
+    <p class="dim">{k.redeemed_at ? "No PC is bound yet. The next PC that opens Reka with this account is bound." : "Nobody has used this key yet."}</p>
   {/if}
 
   {#if k.status !== "revoked"}

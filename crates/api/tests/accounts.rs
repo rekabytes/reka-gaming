@@ -109,6 +109,14 @@ fn me_request(access: &str) -> Request<Body> {
         .unwrap()
 }
 
+/// Mark a request as coming from PC `machine`, as the app does.
+fn on_pc(mut request: Request<Body>, machine: &str) -> Request<Body> {
+    request
+        .headers_mut()
+        .insert(reka_db::account::MACHINE_HEADER, machine.parse().unwrap());
+    request
+}
+
 fn post(path: &str, body: Value) -> Request<Body> {
     Request::post(path)
         .header(header::CONTENT_TYPE, "application/json")
@@ -131,9 +139,14 @@ async fn sign_in_saves_the_user_and_me_returns_them() {
     assert!(!config.enabled);
 
     // First sign-in stores the user.
-    let first = auth::open_session(state, &profile("one@example.com"), "Reka Gaming on Mac")
-        .await
-        .unwrap();
+    let first = auth::open_session(
+        state,
+        &profile("one@example.com"),
+        "Reka Gaming on Mac",
+        None,
+    )
+    .await
+    .unwrap();
     let (status, body) = call(state, me_request(&first.access_token)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let me: Me = serde_json::from_value(body).unwrap();
@@ -143,9 +156,14 @@ async fn sign_in_saves_the_user_and_me_returns_them() {
     assert_eq!(me.device_name, "Reka Gaming on Mac");
 
     // A second sign-in by the same subject updates the email, same user.
-    let second = auth::open_session(state, &profile("new@example.com"), "Reka Gaming on PC")
-        .await
-        .unwrap();
+    let second = auth::open_session(
+        state,
+        &profile("new@example.com"),
+        "Reka Gaming on PC",
+        None,
+    )
+    .await
+    .unwrap();
     let (_, body) = call(state, me_request(&second.access_token)).await;
     let again: Me = serde_json::from_value(body).unwrap();
     assert_eq!(again.id, me.id);
@@ -173,7 +191,7 @@ async fn refresh_rotates_and_a_stale_replay_revokes_the_device() {
         return;
     };
     let state = &db.state;
-    let first = auth::open_session(state, &profile("a@example.com"), "Mac")
+    let first = auth::open_session(state, &profile("a@example.com"), "Mac", None)
         .await
         .unwrap();
 
@@ -247,7 +265,7 @@ async fn sign_out_ends_the_session() {
         return;
     };
     let state = &db.state;
-    let session = auth::open_session(state, &profile("b@example.com"), "PC")
+    let session = auth::open_session(state, &profile("b@example.com"), "PC", None)
         .await
         .unwrap();
     let (status, _) = call(
@@ -312,20 +330,34 @@ async fn a_key_activates_one_account_and_the_admin_sees_who() {
         state,
         &profile_for("alice", "alice@example.com"),
         "Alice PC",
+        Some(&"a".repeat(64)),
     )
     .await
     .unwrap();
-    let bob = auth::open_session(state, &profile_for("bob", "bob@example.com"), "Bob Mac")
-        .await
-        .unwrap();
+    let bob = auth::open_session(
+        state,
+        &profile_for("bob", "bob@example.com"),
+        "Bob Mac",
+        None,
+    )
+    .await
+    .unwrap();
 
     // Signed in but not activated yet.
-    let (_, body) = call(state, me_request(&alice.access_token)).await;
+    let (_, body) = call(
+        state,
+        on_pc(me_request(&alice.access_token), &"a".repeat(64)),
+    )
+    .await;
     assert!(body["activation"].is_null(), "{body}");
 
     // Typed in lower case with spaces, it still works.
     let typed = made[0].key.to_lowercase().replace('-', " ");
-    let (status, body) = call(state, activate(&alice.access_token, &typed)).await;
+    let (status, body) = call(
+        state,
+        on_pc(activate(&alice.access_token, &typed), &"a".repeat(64)),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let me: Me = serde_json::from_value(body).unwrap();
     let activation = me.activation.unwrap();
@@ -366,10 +398,18 @@ async fn a_key_activates_one_account_and_the_admin_sees_who() {
         .await
         .unwrap();
     assert!(revoked.contains("Revoked key"));
-    let (status, body) = call(state, me_request(&alice.access_token)).await;
+    let (status, body) = call(
+        state,
+        on_pc(me_request(&alice.access_token), &"a".repeat(64)),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert!(body["activation"].is_null());
-    let (_, body) = call(state, activate(&alice.access_token, &made[0].key)).await;
+    let (_, body) = call(
+        state,
+        on_pc(activate(&alice.access_token, &made[0].key), &"a".repeat(64)),
+    )
+    .await;
     assert_eq!(body["code"], "key_inactive");
 
     db.drop_db().await;
@@ -381,7 +421,7 @@ async fn wrong_keys_are_limited_and_expired_keys_stop_working() {
         return;
     };
     let state = &db.state;
-    let session = auth::open_session(state, &profile("c@example.com"), "PC")
+    let session = auth::open_session(state, &profile("c@example.com"), "PC", None)
         .await
         .unwrap();
     for _ in 0..5 {
@@ -424,29 +464,156 @@ async fn wrong_keys_are_limited_and_expired_keys_stop_working() {
 }
 
 #[tokio::test]
-async fn a_sign_in_past_the_device_limit_ends_the_idlest_pc() {
+async fn a_key_works_on_one_pc_and_a_second_pc_is_flagged() {
     let Some(db) = TestDb::new().await else {
         return;
     };
     let state = &db.state;
+    let pc_a = "a".repeat(64);
+    let pc_b = "b".repeat(64);
     let key = reka_api::keys::create(&state.pool, 1, "Solo", None, 1)
         .await
         .unwrap();
-    let first = auth::open_session(state, &profile("d@example.com"), "Old PC")
+
+    // PC A signs in and redeems the key: it is bound to PC A.
+    let a = auth::open_session(state, &profile("d@example.com"), "PC A", Some(&pc_a))
         .await
         .unwrap();
-    let (status, _) = call(state, activate(&first.access_token, &key[0].key)).await;
-    assert_eq!(status, StatusCode::OK);
-    let second = auth::open_session(state, &profile("d@example.com"), "New PC")
+    let (status, body) = call(state, on_pc(activate(&a.access_token, &key[0].key), &pc_a)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["device_blocked"], false);
+
+    // The same account on PC B: signed in, activation known, but blocked.
+    let b = auth::open_session(state, &profile("d@example.com"), "PC B", Some(&pc_b))
         .await
         .unwrap();
-    assert_eq!(
-        call(state, me_request(&first.access_token)).await.0,
-        StatusCode::UNAUTHORIZED
-    );
-    let (status, body) = call(state, me_request(&second.access_token)).await;
+    let (status, body) = call(state, on_pc(me_request(&b.access_token), &pc_b)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["device_blocked"], true);
+    // PC A still works and was not signed out.
+    let (_, body) = call(state, on_pc(me_request(&a.access_token), &pc_a)).await;
+    assert_eq!(body["device_blocked"], false);
+
+    // One alert, even after several checks the same day.
+    call(state, on_pc(me_request(&b.access_token), &pc_b)).await;
+    let alerts: Vec<(String, String)> =
+        sqlx::query_as("SELECT kind, device_name FROM device_alerts")
+            .fetch_all(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(alerts, [("second_pc".to_string(), "PC B".to_string())]);
+
+    // After the admin resets the key's PCs, the next PC to check in is bound.
+    let mut conn = state.pool.acquire().await.unwrap();
+    reka_api::devices::reset(&mut conn, key[0].id)
+        .await
+        .unwrap();
+    drop(conn);
+    let (_, body) = call(state, on_pc(me_request(&b.access_token), &pc_b)).await;
+    assert_eq!(body["device_blocked"], false);
+    let (_, body) = call(state, on_pc(me_request(&a.access_token), &pc_a)).await;
+    assert_eq!(body["device_blocked"], true);
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn a_copied_sign_in_ends_the_session_and_is_flagged() {
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let state = &db.state;
+    let pc_a = "a".repeat(64);
+    let session = auth::open_session(state, &profile("e@example.com"), "PC A", Some(&pc_a))
+        .await
+        .unwrap();
+    // The tokens sent from another PC, or with no PC at all.
+    let (status, body) = call(
+        state,
+        on_pc(me_request(&session.access_token), &"c".repeat(64)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "sign_in_required");
+    // The session is gone, even for PC A.
+    let (status, _) = call(state, on_pc(me_request(&session.access_token), &pc_a)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let kind: String = sqlx::query_scalar("SELECT kind FROM device_alerts")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(kind, "copied_session");
+    db.drop_db().await;
+}
+
+#[tokio::test]
+async fn a_banned_account_is_locked_out_until_unbanned() {
+    let Some(db) = TestDb::with(&ADMIN_ENV).await else {
+        return;
+    };
+    let state = &db.state;
+    let pc = "a".repeat(64);
+    let session = auth::open_session(state, &profile("f@example.com"), "PC", Some(&pc))
+        .await
+        .unwrap();
+    let (_, body) = call(
+        state,
+        admin_login("root", "correct horse", "fixture-url-key-0123"),
+    )
+    .await;
+    let token = body["token"].as_str().unwrap().to_owned();
+    let (_, body) = call(state, admin("GET", "/admin/v1/users", &token, None)).await;
+    let id = body["users"][0]["id"].as_i64().unwrap();
+
+    let (status, _) = call(
+        state,
+        admin(
+            "POST",
+            &format!("/admin/v1/users/{id}/ban"),
+            &token,
+            Some(json!({"reason": " "})),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(
+        state,
+        admin(
+            "POST",
+            &format!("/admin/v1/users/{id}/ban"),
+            &token,
+            Some(json!({"reason": "Key shared"})),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(!body["activation"].is_null());
+
+    // Every request is refused with the reason, and a new sign-in too.
+    let (status, body) = call(state, on_pc(me_request(&session.access_token), &pc)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["code"], "account_banned");
+    assert!(body["message"].as_str().unwrap().contains("Key shared"));
+    let refused = auth::open_session(state, &profile("f@example.com"), "PC", Some(&pc)).await;
+    assert_eq!(refused.unwrap_err().failure.code, "account_banned");
+    let (_, body) = call(state, admin("GET", "/admin/v1/users", &token, None)).await;
+    assert_eq!(body["users"][0]["ban_reason"], "Key shared");
+
+    // Unban restores the account.
+    let (status, _) = call(
+        state,
+        admin("POST", &format!("/admin/v1/users/{id}/unban"), &token, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(state, on_pc(me_request(&session.access_token), &pc)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = call(state, admin("GET", "/admin/v1/audit", &token, None)).await;
+    let actions: Vec<&str> = body["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions[..2], ["user_unbanned", "user_banned"]);
     db.drop_db().await;
 }
 
@@ -540,12 +707,20 @@ async fn an_admin_signs_in_manages_keys_and_signs_out() {
     let made = body["keys"].as_array().unwrap().clone();
     assert_eq!(made.len(), 2);
     let first_id = made[0]["id"].as_i64().unwrap();
-    let user = auth::open_session(state, &profile("gamer@example.com"), "Gamer PC")
-        .await
-        .unwrap();
+    let user = auth::open_session(
+        state,
+        &profile("gamer@example.com"),
+        "Gamer PC",
+        Some(&"9".repeat(64)),
+    )
+    .await
+    .unwrap();
     let (status, _) = call(
         state,
-        activate(&user.access_token, made[0]["key"].as_str().unwrap()),
+        on_pc(
+            activate(&user.access_token, made[0]["key"].as_str().unwrap()),
+            &"9".repeat(64),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);

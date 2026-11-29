@@ -3,9 +3,8 @@
 //!
 //! A key looks like `REKA-7KQ2-M9XD-4HTP-W3NB`: 16 characters of Crockford
 //! base32, 80 random bits. Only the SHA-256 of the 16 characters is stored.
-//! A key belongs to one account once redeemed. That account may sign in on
-//! up to `max_devices` PCs; a sign-in past the limit ends the device that was
-//! idle longest.
+//! A key belongs to one account once redeemed, and to up to `max_devices`
+//! PCs (1 by default). `devices.rs` binds the PCs and records sharing.
 //!
 //! The functions here take a pool, not HTTP types, so the command line and a
 //! future admin web page can share them.
@@ -148,12 +147,11 @@ pub async fn list(pool: &PgPool, filter: Option<&str>) -> Result<Vec<KeyRow>, sq
     let rows = sqlx::query(
         "SELECT k.id, k.label, k.max_devices, k.valid_days, k.created_at, k.redeemed_at,
                 k.expires_at, k.revoked_at, u.email, u.name,
-                (SELECT count(*) FROM device_sessions s WHERE s.user_id = u.id AND s.expires_at > $1),
-                (SELECT max(last_active) FROM device_sessions s WHERE s.user_id = u.id)
+                (SELECT count(*) FROM key_machines m WHERE m.key_id = k.id),
+                (SELECT max(last_seen) FROM key_machines m WHERE m.key_id = k.id)
          FROM activation_keys k LEFT JOIN users u ON u.id = k.redeemed_by
          ORDER BY k.id DESC",
     )
-    .bind(timestamp)
     .fetch_all(pool)
     .await?;
     let filter = filter.map(str::to_lowercase);
@@ -193,17 +191,26 @@ pub async fn list(pool: &PgPool, filter: Option<&str>) -> Result<Vec<KeyRow>, sq
 }
 
 /// The device sessions of the account that redeemed key `id`.
-pub async fn devices(pool: &PgPool, id: i64) -> Result<Vec<(String, i64)>, sqlx::Error> {
+/// The PCs bound to key `id`: name, short machine ID and last seen.
+pub async fn devices(pool: &PgPool, id: i64) -> Result<Vec<(String, String, i64)>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT s.device_name, s.last_active FROM device_sessions s
-         JOIN activation_keys k ON k.redeemed_by = s.user_id
-         WHERE k.id = $1 AND s.expires_at > $2 ORDER BY s.last_active DESC",
+        "SELECT device_name, machine_id, last_seen FROM key_machines
+         WHERE key_id = $1 ORDER BY last_seen DESC",
     )
     .bind(id)
-    .bind(now())
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(|r| (r.get(0), r.get(1))).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let machine: String = r.get(1);
+            (
+                r.get(0),
+                crate::devices::short(&machine).to_owned(),
+                r.get(2),
+            )
+        })
+        .collect())
 }
 
 /// Revoke key `id`. Returns false when there is no such key. The account
@@ -252,7 +259,14 @@ fn key_error(code: &str, message: &str, action: &str) -> ApiError {
 
 /// Redeem a key for `user_id`. An account that is already active keeps its
 /// activation and the key is not used up.
-pub async fn redeem(pool: &PgPool, user_id: i64, input: &str) -> Result<Activation, ApiError> {
+/// Redeem a key for `user_id`, binding it to `machine` (the redeeming PC)
+/// when the app sent one.
+pub async fn redeem(
+    pool: &PgPool,
+    user_id: i64,
+    input: &str,
+    machine: Option<(&str, &str)>,
+) -> Result<Activation, ApiError> {
     let timestamp = now();
     let mut tx = pool.begin().await?;
     if let Some(current) = activation_for(&mut tx, user_id).await? {
@@ -331,6 +345,9 @@ pub async fn redeem(pool: &PgPool, user_id: i64, input: &str) -> Result<Activati
         .bind(timestamp - ATTEMPT_WINDOW)
         .execute(&mut *tx)
         .await?;
+    if let Some((machine, device_name)) = machine {
+        crate::devices::bind(&mut tx, id, machine, device_name).await?;
+    }
     let activation = activation_for(&mut tx, user_id)
         .await?
         .ok_or_else(ApiError::storage)?;
@@ -353,7 +370,11 @@ pub async fn activate(
             "Check the key and try again.",
         ));
     }
-    redeem(&state.pool, identity.user_id, &request.key).await?;
+    let machine = identity
+        .machine_id
+        .as_deref()
+        .map(|m| (m, identity.device_name.as_str()));
+    redeem(&state.pool, identity.user_id, &request.key, machine).await?;
     crate::auth::me_for(&state, &identity).await.map(Json)
 }
 

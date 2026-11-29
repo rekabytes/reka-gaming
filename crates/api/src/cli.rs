@@ -9,13 +9,13 @@ pub const USAGE: &str = "\
 Usage:
   reka-api keys create --label TEXT [--count N] [--days N] [--devices N]
       Make N keys (default 1). --days: how long an activation lasts after
-      the user redeems it (default: no end). --devices: PCs one account may
-      use at once (default 3). Each key is printed once. Save it.
+      the user redeems it (default: no end). --devices: PCs the key may be
+      used on (default 1). Each key is printed once. Save it.
   reka-api keys list [FILTER]
       Every key, newest first. FILTER is a status (unused, active, expired,
       revoked) or part of a label or an email.
   reka-api keys show ID
-      One key, with the account that redeemed it and its signed-in PCs.
+      One key, with the account that redeemed it and the PCs it is bound to.
   reka-api keys revoke ID
       Stop a key. The account stays signed in but is no longer activated.";
 
@@ -136,7 +136,7 @@ pub async fn keys(pool: &PgPool, args: &[String]) -> Result<String, String> {
                 .ok_or("Give the keys a --label of up to 100 characters, such as \"Discord giveaway\".")?;
             let count = number(rest, "--count", 1u32, 500)?.unwrap_or(1);
             let days = number(rest, "--days", 1i32, 36500)?;
-            let devices = number(rest, "--devices", 1i32, 50)?.unwrap_or(3);
+            let devices = number(rest, "--devices", 1i32, 50)?.unwrap_or(1);
             let made = keys::create(pool, count, &label, days, devices)
                 .await
                 .map_err(db)?;
@@ -186,8 +186,11 @@ pub async fn keys(pool: &PgPool, args: &[String]) -> Result<String, String> {
                 format!("Expires    {}", expiry(&row)),
                 format!("PCs        {} of {}", row.devices, row.max_devices),
             ];
-            for (name, last) in keys::devices(pool, id).await.map_err(db)? {
-                out.push(format!("           {name}, last seen {}", date(last)));
+            for (name, machine, last) in keys::devices(pool, id).await.map_err(db)? {
+                out.push(format!(
+                    "           {name} ({machine}), last seen {}",
+                    date(last)
+                ));
             }
             Ok(out.join("\n"))
         }

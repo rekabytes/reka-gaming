@@ -268,6 +268,7 @@ pub async fn open_session(
     state: &AppState,
     profile: &Profile,
     device_name: &str,
+    machine_id: Option<&str>,
 ) -> Result<Session, ApiError> {
     let session = new_session();
     let timestamp = now();
@@ -277,23 +278,17 @@ pub async fn open_session(
         .bind(timestamp)
         .execute(&mut *tx)
         .await?;
-    // An activated account may be signed in on max_devices PCs. A new
-    // sign-in past that ends the devices that were idle longest.
-    if let Some(activation) = crate::keys::activation_for(&mut tx, user).await? {
-        let keep = i64::from(activation.max_devices.max(1)) - 1;
-        sqlx::query(
-            "DELETE FROM device_sessions WHERE id IN (
-               SELECT id FROM device_sessions WHERE user_id = $1
-               ORDER BY last_active DESC, created_at DESC OFFSET $2)",
-        )
-        .bind(user)
-        .bind(keep)
-        .execute(&mut *tx)
-        .await?;
+    let banned: Option<(Option<i64>, Option<String>)> =
+        sqlx::query_as("SELECT banned_at, ban_reason FROM users WHERE id = $1")
+            .bind(user)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some((Some(_), reason)) = banned {
+        return Err(ApiError::banned(reason.as_deref()));
     }
     sqlx::query(
-        "INSERT INTO device_sessions (id,user_id,device_name,access_hash,refresh_hash,access_expires_at,expires_at,created_at,last_active)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)",
+        "INSERT INTO device_sessions (id,user_id,device_name,access_hash,refresh_hash,access_expires_at,expires_at,created_at,last_active,machine_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9)",
     )
     .bind(uuid::Uuid::new_v4().to_string())
     .bind(user)
@@ -303,6 +298,7 @@ pub async fn open_session(
     .bind(timestamp + ACCESS_SECONDS)
     .bind(timestamp + SESSION_SECONDS)
     .bind(timestamp)
+    .bind(machine_id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -327,6 +323,7 @@ pub async fn exchange(
         || device.is_empty()
         || device.chars().count() > 100
         || device.chars().any(char::is_control)
+        || !reka_db::account::valid_machine_id(&request.machine_id)
     {
         return Err(ApiError::invalid("The sign-in request is not valid."));
     }
@@ -339,7 +336,9 @@ pub async fn exchange(
         )
     })?;
     let profile = redeem(login, &request).await?;
-    Ok(Json(open_session(&state, &profile, &device).await?))
+    Ok(Json(
+        open_session(&state, &profile, &device, Some(&request.machine_id)).await?,
+    ))
 }
 
 /// `POST /v1/auth/refresh`: rotate both tokens.
@@ -438,6 +437,9 @@ pub async fn sign_out(
 pub struct Identity {
     pub user_id: i64,
     pub device_id: String,
+    /// The PC the session was opened on. None for sessions from older apps.
+    pub machine_id: Option<String>,
+    pub device_name: String,
 }
 
 fn bearer_hash(headers: &HeaderMap) -> Result<String, ApiError> {
@@ -460,20 +462,61 @@ pub async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Ident
     let token = bearer_hash(headers)?;
     let timestamp = now();
     let row = sqlx::query(
-        "SELECT user_id, id, access_expires_at FROM device_sessions WHERE access_hash=$1 AND expires_at>$2",
+        "SELECT s.user_id, s.id, s.access_expires_at, s.machine_id, s.device_name, u.banned_at, u.ban_reason
+         FROM device_sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.access_hash=$1 AND s.expires_at>$2",
     )
     .bind(&token)
     .bind(timestamp)
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(ApiError::sign_in_required)?;
+    if row.get::<Option<i64>, _>(5).is_some() {
+        return Err(ApiError::banned(row.get::<Option<String>, _>(6).as_deref()));
+    }
     if row.get::<i64, _>(2) <= timestamp {
         return Err(ApiError::session_expired());
     }
     let identity = Identity {
         user_id: row.get(0),
         device_id: row.get(1),
+        machine_id: row.get(3),
+        device_name: row.get(4),
     };
+    // A session belongs to the PC that signed in. Its tokens used anywhere
+    // else mean the sign-in file was copied: end it and tell the admin.
+    if let Some(expected) = &identity.machine_id {
+        let sent = headers
+            .get(reka_db::account::MACHINE_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if sent != expected {
+            let mut tx = state.pool.begin().await?;
+            let key = crate::devices::active_key(&mut tx, identity.user_id)
+                .await?
+                .map(|(id, _)| id);
+            let machine = if reka_db::account::valid_machine_id(sent) {
+                sent
+            } else {
+                "unknown"
+            };
+            crate::devices::alert(
+                &mut tx,
+                identity.user_id,
+                key,
+                "copied_session",
+                machine,
+                &identity.device_name,
+            )
+            .await?;
+            sqlx::query("DELETE FROM device_sessions WHERE id = $1")
+                .bind(&identity.device_id)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Err(ApiError::sign_in_required());
+        }
+    }
     sqlx::query("UPDATE device_sessions SET last_active=$2 WHERE id=$1")
         .bind(&identity.device_id)
         .bind(timestamp)
@@ -500,6 +543,13 @@ pub async fn me_for(state: &AppState, identity: &Identity) -> Result<Me, ApiErro
     .await?
     .ok_or_else(ApiError::sign_in_required)?;
     let activation = crate::keys::activation_for(&mut conn, identity.user_id).await?;
+    let device_blocked = match (&activation, &identity.machine_id) {
+        (Some(_), Some(machine)) => {
+            !crate::devices::allowed(&mut conn, identity.user_id, machine, &identity.device_name)
+                .await?
+        }
+        _ => false,
+    };
     Ok(Me {
         id: row.get::<i64, _>(0).to_string(),
         name: row.get(1),
@@ -510,6 +560,7 @@ pub async fn me_for(state: &AppState, identity: &Identity) -> Result<Me, ApiErro
         first_sign_in: row.get(6),
         last_sign_in: row.get(7),
         activation,
+        device_blocked,
     })
 }
 

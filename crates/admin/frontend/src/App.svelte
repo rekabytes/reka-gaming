@@ -7,10 +7,12 @@
   import KeyDetail from "./features/keys/KeyDetail.svelte";
   import Users from "./features/users/Users.svelte";
   import Audit from "./features/audit/Audit.svelte";
+  import Alerts from "./features/alerts/Alerts.svelte";
 
   const NAV = [
     { href: "/keys", label: "Keys" },
     { href: "/users", label: "Users" },
+    { href: "/alerts", label: "Alerts" },
     { href: "/audit", label: "Audit" },
   ];
 
@@ -57,6 +59,8 @@
         {#key keyId}<KeyDetail id={keyId} />{/key}
       {:else if section === "/users"}
         <Users />
+      {:else if section === "/alerts"}
+        <Alerts />
       {:else if section === "/audit"}
         <Audit />
       {:else}

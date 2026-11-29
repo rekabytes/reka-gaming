@@ -62,6 +62,7 @@ pub fn router(state: AppState) -> Router {
         .route("/keys/{id}", get(page))
         .route("/users", get(page))
         .route("/audit", get(page))
+        .route("/alerts", get(page))
         .route("/api/admin/v1/{*path}", any(proxy))
         .nest_service("/assets", assets)
         .layer(SetResponseHeaderLayer::overriding(
@@ -196,8 +197,10 @@ pub fn allowed(path: &[&str], method: &Method) -> bool {
         (["overview"], "GET") => true,
         (["keys"], "GET" | "POST") => true,
         (["keys", id], "GET") => id.parse::<i64>().is_ok(),
-        (["keys", id, "revoke"], "POST") => id.parse::<i64>().is_ok(),
+        (["keys", id, "revoke" | "reset-pcs"], "POST") => id.parse::<i64>().is_ok(),
         (["users"], "GET") => true,
+        (["users", id, "ban" | "unban"], "POST") => id.parse::<i64>().is_ok(),
+        (["alerts"], "GET") => true,
         (["audit"], "GET") => true,
         _ => false,
     }
@@ -419,6 +422,12 @@ mod tests {
         assert!(!allowed(&["keys", "12", "revoke"], &Method::GET));
         assert!(!allowed(&["users"], &Method::POST));
         assert!(!allowed(&["anything"], &Method::GET));
+        assert!(allowed(&["keys", "12", "reset-pcs"], &Method::POST));
+        assert!(allowed(&["users", "7", "ban"], &Method::POST));
+        assert!(allowed(&["users", "7", "unban"], &Method::POST));
+        assert!(!allowed(&["users", "7", "ban"], &Method::GET));
+        assert!(!allowed(&["users", "x", "ban"], &Method::POST));
+        assert!(allowed(&["alerts"], &Method::GET));
     }
 
     fn headers(origin: &str, host: &str) -> HeaderMap {

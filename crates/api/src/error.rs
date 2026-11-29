@@ -51,6 +51,20 @@ impl ApiError {
         )
     }
 
+    /// The admin banned the account. The reason goes in the message.
+    pub fn banned(reason: Option<&str>) -> Self {
+        let message = match reason.map(str::trim).filter(|r| !r.is_empty()) {
+            Some(reason) => format!("This account is banned: {reason}"),
+            None => "This account is banned.".to_owned(),
+        };
+        Self::new(
+            StatusCode::FORBIDDEN,
+            codes::ACCOUNT_BANNED,
+            &message,
+            "Contact the Reka admin if you think this is a mistake.",
+        )
+    }
+
     pub fn sign_in_failed() -> Self {
         Self::new(
             StatusCode::UNAUTHORIZED,

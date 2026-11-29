@@ -940,3 +940,30 @@ get a token from our own API), then handle 1..N files per link.
 - From v0.1.4, release.yml compiles `REKA_API_URL=https://api-rkb.submini.art`
   into the desktop app (top-level env) and greps the built app for it. Turn on
   REKA_ACTIVATION_REQUIRED on rkb only after users have v0.1.4 or later.
+
+## PC lock, sharing alerts and bans (2026-11-29)
+
+- The user asked to lock the app to one device ("mac address or etc") and see
+  sharing in the admin with a ban. Chosen: the OS machine ID, not the MAC
+  (randomised on Wi-Fi, changes with VPNs). macOS `ioreg -rd1 -c
+  IOPlatformExpertDevice` IOPlatformUUID, Windows `reg query
+  HKLM\SOFTWARE\Microsoft\Cryptography /v MachineGuid /reg:64`. Sent as
+  sha256("reka-gaming-machine-v1:" + lowercase raw), 64 hex.
+- Sent in SessionRequest.machine_id and the `x-reka-machine` header on every
+  bearer request. A session's tokens from another machine end the session
+  (`copied_session` alert). Sessions with NULL machine_id (older apps) skip it.
+- Keys bind PCs in `key_machines` up to max_devices (default now 1). The old
+  "evict the idlest session" rule is gone. A PC past the limit gets
+  `device_blocked: true` in /v1/me and a `second_pc` alert (one per day per
+  account, PC, kind). Admin "Reset PCs" clears the binding.
+- Bans: users.banned_at/ban_reason. authenticate() returns 403
+  account_banned with the reason; sign-in is refused. The app saves the ban
+  in account.json (`Stored.banned`) and locks even when activation is not
+  required and even offline.
+- Tests that call /v1/me for a session opened with a machine ID must send the
+  header (`on_pc` helper in crates/api/tests/accounts.rs), or the session is
+  ended as copied. That is the rule working, not a bug.
+- Process rule from the user (also in ~/.claude/CLAUDE.md): do only the named
+  action. A question gets words only. No version bumps, tags, releases or
+  deploys unless asked in that message. "Continue X" when X is done: say so,
+  list what is left, wait.

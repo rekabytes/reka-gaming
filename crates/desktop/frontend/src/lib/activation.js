@@ -9,8 +9,10 @@ import { Code, appError } from "./errors.js";
 export function stage(gate) {
   if (!gate) return "checking";
   if (!gate.locked) return "open";
+  if (gate.banned) return "banned";
   if (gate.stale) return "offline";
   if (!gate.me) return "sign-in";
+  if (gate.blocked) return "blocked";
   return "key";
 }
 
