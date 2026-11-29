@@ -85,6 +85,8 @@ jobs:
       - name: Build
         working-directory: crates/desktop/frontend
         run: npm run build
+      - name: Download site
+        run: node --test site/tests/*.test.js
       - name: Admin pages
         working-directory: crates/admin/frontend
         run: |

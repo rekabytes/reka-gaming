@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en" data-os="">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Reka Gaming downloads, unpacks and launches your games on Windows and macOS." />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="dark" />
+    <title>Reka Gaming</title>
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <link rel="stylesheet" href="/site.css" />
+    <script type="module" src="/site.js"></script>
+  </head>
+  <body>
+    <div class="glow" aria-hidden="true"></div>
+    <main>
+      <img class="icon" src="/icon.png" alt="" width="96" height="96" />
+      <h1>Reka Gaming</h1>
+      <p class="lede">Find a game, download it, and play. Reka unpacks it and sets it up for you.</p>
+
+      <section class="get only-known">
+        <a id="download" class="button" href="#" rel="noopener">
+          <span id="download-label">Download</span>
+        </a>
+        <p id="download-detail" class="detail"></p>
+        <p id="version" class="detail faint"></p>
+      </section>
+
+      <section class="get only-other">
+        <p class="notice">Reka Gaming is for Windows and macOS. Open this page on your PC or Mac to download it.</p>
+        <a id="other-link" class="link" href="#" rel="noopener">See the latest release</a>
+      </section>
+
+      <section class="steps only-windows">
+        <h2>Installing on Windows</h2>
+        <ol>
+          <li>Open the downloaded setup file.</li>
+          <li>If Windows SmartScreen stops it, choose <b>More info</b>, then <b>Run anyway</b>. The app is not code-signed yet.</li>
+          <li>Open Reka Gaming from the Start menu.</li>
+        </ol>
+      </section>
+
+      <section class="steps only-mac">
+        <h2>Installing on macOS</h2>
+        <ol>
+          <li>Open the downloaded <code>.dmg</code> and drag Reka Gaming to Applications.</li>
+          <li>If macOS says the app is damaged or cannot be opened, run this once in Terminal, then open it again. The app is not notarized yet.</li>
+        </ol>
+        <pre><code>xattr -dr com.apple.quarantine "/Applications/Reka Gaming.app"</code></pre>
+      </section>
+
+      <p class="updates only-known">Reka updates itself. When a new version is out, the app offers to restart into it.</p>
+    </main>
+  </body>
+</html>

@@ -114,6 +114,24 @@ The admin needs HTTPS in production: its cookie is `Secure`, and writes are
 refused unless the page came from the same HTTPS origin. Keep the proxy's Host
 header as the browser sent it.
 
+## Download page
+
+`site/` is the public download page, served at `game.submini.art` on `rkb`.
+It is plain HTML, CSS and JavaScript with no build step:
+
+- `site/public/detect.js` reads the browser's platform and shows one
+  installer: the Windows setup `.exe` or the macOS `.dmg` (Apple Silicon and
+  Intel). Phones, tablets and Linux get a note instead. Tests are in
+  `site/tests/`.
+- The buttons link to `https://github.com/rekabytes/reka-gaming/releases/latest/download/<file>`,
+  so a new release needs no change here. The version and size come from
+  GitHub's latest-release API when the page loads.
+- `site/nginx.conf` serves it with a strict Content Security Policy.
+
+Compose runs it as the `site` service on port 50106. On `rkb` the files live
+in `/mnt/storage/reka-gaming/site/`, and the Cloudflare tunnel routes
+`game.submini.art` to `http://10.0.0.1:50106`.
+
 ## 6. Open the admin
 
 ```

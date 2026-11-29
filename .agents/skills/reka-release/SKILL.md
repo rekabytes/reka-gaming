@@ -102,7 +102,11 @@ and never replace them during a redeploy.
 3. Set `REKA_VERSION=X.Y.Z` in `.env` (Python, in place, mode 600).
 4. Pull and recreate: `docker compose pull && docker compose up -d`.
    reka-api applies new migrations from `crates/db/migrations` at startup.
-5. Wait until `docker compose ps` shows `api` and `admin` healthy.
+5. Wait until `docker compose ps` shows `api`, `admin` and `site` healthy.
+6. If `site/` changed since the last release, copy the tagged `site/public/`
+   and `site/nginx.conf` to `/mnt/storage/reka-gaming/site/` and run
+   `docker compose restart site`. The download links follow the latest
+   release by themselves; only page changes need this.
 
 If it does not come up healthy: put the old `REKA_VERSION` and the old
 compose lines back, `docker compose up -d`, report the logs
@@ -120,6 +124,7 @@ curl -s https://api-rkb.submini.art/v1/auth                               # enab
 curl -s -o /dev/null -w '%{http_code}\n' https://api-rkb.submini.art/admin/v1/session  # 404 from v0.1.5 on
 curl -s -o /dev/null -w '%{http_code}\n' https://ad-game.submini.art/login             # 404 without the key
 curl -s https://ad-game.submini.art/health                                # ok
+curl -s -o /dev/null -w '%{http_code}\n' https://game.submini.art/          # 200
 ```
 
 Then sign in to the admin from `rkb` itself, reading the key and password from
