@@ -1,0 +1,37 @@
+# Run the published reka-api image with its own Postgres.
+#   REKA_VERSION=0.1.2 docker compose -f compose.production.yaml up -d
+# Put the settings in crates/api/.env (see crates/api/.env.example) and the
+# database password in .env next to this file as POSTGRES_PASSWORD.
+name: reka
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: reka
+      POSTGRES_DB: reka
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "reka", "-d", "reka"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  api:
+    image: ghcr.io/rekabytes/reka-api:${REKA_VERSION:?Set REKA_VERSION to the published image version}
+    env_file: ./crates/api/.env
+    environment:
+      BIND_ADDR: 0.0.0.0:50100
+    # Only this machine can reach it. Put a TLS proxy in front for the app.
+    ports:
+      - "127.0.0.1:50100:50100"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

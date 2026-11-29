@@ -1,0 +1,14 @@
+.git
+.github
+.agents
+**/target
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+!**/.env.example
+**/*.log
+crates/desktop/gen
+crates/desktop/icons
+docs
+scripts

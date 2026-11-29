@@ -13,11 +13,17 @@
 # the tag with no files, the workflow fills and publishes it. It never touches a
 # published release that already has files.
 #
+# The same tag also builds the reka-api Docker image and pushes it to
+# ghcr.io/<owner>/reka-api as X.Y.Z, X.Y and latest, after the API's Postgres
+# tests pass. The release is published only when the image is pushed.
+#
 # A manual run (workflow_dispatch) builds the branch it starts from and keeps
-# the installers as run artifacts for 5 days. It publishes nothing.
+# the installers as run artifacts for 5 days. It also builds the image without
+# pushing it. It publishes nothing.
 #
 # Only the provenance job can sign, and only the publish job can write to the
-# repository. Neither runs repository code.
+# repository. Neither runs repository code. The image job can write packages
+# only, to push the image.
 #
 # The builds are not code-signed. macOS Gatekeeper and Windows SmartScreen
 # warn on first launch; the release notes say how to open the app anyway.
@@ -178,6 +184,99 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
+  api-test:
+    # The API's Postgres tests, which CI skips because it has no database.
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: reka_test
+          POSTGRES_PASSWORD: fixture-postgres-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U reka_test -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      REKA_TEST_DATABASE_URL: postgres://reka_test:fixture-postgres-only@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the authorized commit
+        shell: bash
+        env:
+          AUTHORIZED_COMMIT: ${{ needs.verify.outputs.source_commit }}
+        run: test "$(git rev-parse HEAD)" = "$AUTHORIZED_COMMIT"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Test the API against Postgres
+        run: cargo test -p reka-api --locked
+
+  image:
+    # The reka-api Docker image, for self-hosting. Modelled on Rooxcode's
+    # release.yml. A manual run builds it without pushing.
+    needs: [verify, api-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the authorized commit
+        shell: bash
+        env:
+          AUTHORIZED_COMMIT: ${{ needs.verify.outputs.source_commit }}
+        run: test "$(git rev-parse HEAD)" = "$AUTHORIZED_COMMIT"
+      - name: Image name
+        id: name
+        shell: bash
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/reka-api" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image tags and labels
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ github.event_name == 'push' }}
+            type=sha,enable=${{ github.event_name != 'push' }}
+          labels: |
+            org.opencontainers.image.title=Reka Gaming API
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.verify.outputs.source_commit }}
+      - name: Build and push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: crates/api/Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=reka-api
+          cache-to: type=gha,mode=max,scope=reka-api
+          provenance: false
+
   provenance:
     if: github.event_name == 'push'
     needs: [verify, macos, windows]
@@ -240,7 +339,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push'
-    needs: provenance
+    needs: [provenance, image]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -255,6 +354,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          API_IMAGE: ${{ needs.image.outputs.image }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
           shopt -s nullglob dotglob
@@ -296,6 +396,10 @@ jobs:
           | **Mac** (Apple Silicon and Intel) | [reka-gaming-universal-apple-darwin.dmg]($base/reka-gaming-universal-apple-darwin.dmg) |
           | **Windows** (10 and 11, x64) | [reka-gaming-x86_64-pc-windows-msvc-setup.exe]($base/reka-gaming-x86_64-pc-windows-msvc-setup.exe) |
           | **Windows** (10 and 11, x64, MSI) | [reka-gaming-x86_64-pc-windows-msvc.msi]($base/reka-gaming-x86_64-pc-windows-msvc.msi) |
+
+          ## API server
+
+          \`docker pull $API_IMAGE:${RELEASE_TAG#v}\` (linux/amd64). See \`docs/accounts.md\` to run it with \`compose.production.yaml\`.
 
           These builds are not code-signed yet.
 

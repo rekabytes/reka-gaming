@@ -820,3 +820,45 @@ get a token from our own API), then handle 1..N files per link.
   published release that already has files, stop the job with an error.
 - `gh release view TAG` and `gh release delete TAG` are ambiguous when a tag has
   two releases. Use the release ID from `gh api repos/OWNER/REPO/releases`.
+
+## Accounts: API server and Reka Bytes sign-in (2026-11-29)
+
+- This replaces "no Postgres until user features": accounts are the first
+  user feature. `crates/api` (reka-api) is back, axum + sqlx + Postgres, on
+  port 50100. Every route is under `/v1`. Full write-up in `docs/accounts.md`.
+- The pattern is copied from Rooxcode's Hibiscus device sessions, not a JS
+  SDK. The "SDK" is the `openidconnect` crate on the server. The app does PKCE
+  in the system browser with a loopback callback. The server redeems the code,
+  verifies the ID token, upserts `users` by issuer + subject, and issues its
+  own 43-char tokens (stored only as SHA-256).
+- Loopback ports 50102 to 50104 at `/oauth/callback`. auth-rekabytes matches
+  redirect URIs exactly, so all three must be registered for `reka-gaming` as a
+  public client (no OIDC_CLIENT_SECRET). Not registered yet as of this note.
+- `reka-db` holds the shared request/response types and the SQL in
+  `migrations/`, applied with `sqlx::migrate!("../db/migrations")` from the
+  api crate. Keep sqlx out of reka-db, or the desktop app ships a driver.
+- Local Postgres tests: `REKA_TEST_DATABASE_URL=postgres://localhost/postgres
+  cargo test -p reka-api`. Skipped when unset, so CI skips them.
+- ureq 3 returns HTTP 4xx/5xx as errors unless the agent sets
+  `http_status_as_error(false)`. account.rs needs that to read `{code}` bodies.
+- clippy's MSRV lint fires on `Option::is_none_or` (1.82) because the workspace
+  says 1.77.2. Use `matches!` instead of bumping the MSRV.
+
+## reka-api Docker image (2026-11-29)
+
+- The user self-hosts the API from a Docker image. release.yml builds it like
+  Rooxcode's release.yml: an `api-test` job (postgres:17 service, sets
+  REKA_TEST_DATABASE_URL) gates an `image` job that pushes
+  ghcr.io/rekabytes/reka-api:{X.Y.Z, X.Y, latest} for linux/amd64. The publish
+  job now needs `image` too. A manual run builds the image without pushing.
+- `crates/api/Dockerfile` builds from the repo root and copies all of
+  `crates/`, because the workspace needs every member to resolve. Only
+  reka-api compiles. `.dockerignore` keeps node_modules, target and .env out.
+- The runtime image has no curl. `reka-api healthcheck` does GET /health with
+  std TcpStream; the Dockerfile HEALTHCHECK uses it.
+- `compose.production.yaml` runs the image with its own Postgres, API on
+  127.0.0.1:50100 only. Settings in crates/api/.env, POSTGRES_PASSWORD in .env.
+  Verified 2026-11-29 with a locally built arm64 image: healthy, non-root,
+  migrations applied, routes answer. The amd64 build has only run in CI.
+- A new GHCR package from an org repo starts private: the server needs
+  `docker login ghcr.io` with read:packages, or make the package public.

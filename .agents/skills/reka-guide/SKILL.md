@@ -94,8 +94,12 @@ job: macos-15 makes the universal .dmg, and windows-latest makes the setup .exe
 and the .msi. Each job writes its files under fixed names
 (reka-gaming-<target>...) with a SHA-256 receipt. The provenance job checks the
 receipts, signs the files with actions/attest, and writes SHA256SUMS. The publish
-job publishes the release with a download table. If a release already exists on
-the tag with no files (made by hand), it fills and publishes that one. It stops
+job publishes the release with a download table, once the image job has pushed
+`ghcr.io/rekabytes/reka-api` (X.Y.Z, X.Y, latest). The image job runs after
+api-test, which runs the API's Postgres tests against a postgres:17 service.
+If a release already exists on
+the tag with no files (made by hand), the publish job fills and publishes that
+one. It stops
 when the tag has two releases, or when the release is published and already has
 files.
 
