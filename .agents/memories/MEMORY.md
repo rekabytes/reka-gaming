@@ -1153,8 +1153,61 @@ exist again. Kept for the reasoning only.
   Some(id) => id, None => network()? }`.
 - `catalog::with_titles` caches the built table for 10 minutes and backs off 60
   seconds after an empty build, so an offline Library cannot start one 3 MB
-  index fetch per card. `catalog_refresh` clears it. Reach for this instead of
+  index fetch per card. It holds its lock during a rebuild on purpose, so
+  callers share one fetch, which means it may only be called from a blocking
+  thread. `catalog_refresh` sets the `TITLES_STALE` flag instead of taking the
+  lock, so a refresh never waits behind a fetch. Reach for this instead of
   calling `titles_by_folder_name` per item.
+- Offline, the title table falls back to `index.json` of any age
+  (`stale_index`). `load_index` itself still ignores a copy older than 30
+  minutes and goes to the network, so anything new that must work offline
+  needs the same fallback.
 - The issue text named `frontend/src/ipc.js` for the cover queue. The file is
   `frontend/src/lib/covers.js`. Other issues in the #14 map may carry the same
   kind of stale path, so read the file before editing from an issue.
+
+## PR #16 review: three bugs and how they were found (2026-11-29)
+
+- Bug 1, wrong art. `fold_bare` dropped any run of 2+ numbers, so `Portal 2
+  1.0.2` folded to `portal` and showed Portal's art. Rule now: in a run after a
+  title word, the first number is the instalment unless it is 0 or 1 (versions
+  start there, sequels do not). A run that opens a title stays whole
+  (`1-2-Switch`). A version marker (`v1`) only swallows the numbers right after
+  it. A sequel the index lacks (`Some Game 3 1.0`) now matches nothing instead
+  of the first game.
+- Bug 2, freeze. `with_titles` held a `std::sync::Mutex` across a 60 second
+  index fetch, and `catalog_cover` ran it inside an `async fn`. Fixed by
+  running `catalog_cover`, `scan_library` and `import_folder` through
+  `off_runtime` (in `crates/desktop/src/lib.rs`), a `spawn_blocking` wrapper.
+- Bug 3, offline. The title table read `load_index(30 min)`, which skips a
+  stale file and fetches, so an app started offline never matched a folder
+  that session even with a valid index on disk.
+- How to find this kind of bug in a matcher. Trace one concrete input token by
+  token through the code, then try the cases a happy-path test set skips: a
+  sequel with a version (`X 2 1.0.2`), a version starting above 1
+  (`Cyberpunk 2077 2.1`), a title that opens with numbers (`1-2-Switch`), a
+  sequel the index lacks, and words after a version marker. Write each as a
+  test that names the wrong game it would have shown. A miss costs a picture.
+  A wrong match costs trust, so when a rule is ambiguous, pick the one that
+  misses.
+- How to find this kind of freeze. For every lock, ask what runs while it is
+  held. Any network call, file read or wait under a lock is fine only on a
+  blocking thread. Then check which commands reach that lock and whether they
+  run on the async runtime.
+- How to find this kind of offline gap. Follow each "works offline" comment to
+  the read it depends on and check what that read does when the network is
+  down and the cache is old.
+
+## Do not repeat: `async` does not mean the blocking pool (2026-11-29)
+
+- A Tauri `async fn` command runs on the async runtime (tokio), not on a
+  blocking pool. Blocking work inside it (`std::fs`, `ureq`, a
+  `std::sync::Mutex` wait) holds a runtime thread. With more calls than CPU
+  cores, every runtime thread is stuck and every other async command hangs.
+- Do: wrap blocking work in `off_runtime("what", move || ...)` or
+  `tauri::async_runtime::spawn_blocking`, as `download_game`, `play_game`,
+  `catalog_cover` and `scan_library` do.
+- AGENTS.md, Installing dependencies, says an `async` command runs "on the
+  blocking pool". That is wrong: `async` only keeps the work off the main
+  thread. Trust this note over that line.
+
