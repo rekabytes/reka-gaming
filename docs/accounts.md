@@ -160,6 +160,37 @@ the user sees. A banned account:
 Unban restores the account. Bans, unbans and PC resets go into the admin's
 audit log.
 
+### Sellers
+
+Resellers and the free seller make keys themselves on the seller page, so the
+admin does not hand out each key.
+
+- The admin adds a seller on the Sellers page: username, name, password,
+  price per key and an optional cap on keys per month. A price of RM 0 is a
+  free seller.
+- There is no online payment. A paid seller pays the admin on Discord or
+  Telegram, for example RM 200 for 10 keys at RM 20. The admin records it as a
+  top-up, which adds 10 keys to the seller's balance.
+- Each key a paid seller makes takes one from the balance. A free seller has
+  no balance and spends nothing. A monthly cap, if set, applies to both and
+  resets on the 1st at midnight Malaysia time.
+- The check and the spend run in one transaction with the seller's row
+  locked, so two clicks at once cannot make more keys than allowed.
+- Seller keys are lifetime keys for one PC. The seller writes who each key is
+  for; the admin's key list shows which seller made it.
+- A seller sees their balance or cap, makes 1 to 10 keys at a time, and sees
+  their own keys with whether each was activated, but not the buyer's email.
+  Only the admin can revoke a key, reset its PC or ban an account.
+- Seller passwords are stored as Argon2 hashes. Sign-in allows 5 attempts per
+  username per minute. Turning a seller off or setting a new password ends
+  their sessions.
+
+The seller API is `/seller/v1` (`session`, `me`, `keys`) on reka-api's internal
+admin listener, reached through reka-admin's `/api/seller/v1`. Seller tokens
+have their own audience, so a seller token never works on an admin route. The
+admin side is `/admin/v1/sellers`, `/sellers/{id}`, `/sellers/{id}/topup`,
+`/disable` and `/enable`.
+
 ### In the app
 
 At launch the app calls `account_gate`. When the server requires activation,
@@ -200,6 +231,9 @@ PC. Failures use the codes `key_not_found`, `key_in_use`, `key_inactive` and
 - `device_alerts`: `second_pc` and `copied_session` alerts for the admin.
 - `admin_sessions` and `audit`: the admin console's sessions and log. From
   `0003_admin.sql`.
+- `sellers`, `seller_topups` and `seller_sessions`: resellers, the payments
+  the admin recorded, and seller page sessions. `activation_keys.seller_id`
+  says which seller made a key. From `0005_sellers.sql`.
 
 ## Run it locally
 

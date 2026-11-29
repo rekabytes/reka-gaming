@@ -132,7 +132,7 @@
 </Card>
 
 <form class="search" onsubmit={search}>
-  <input aria-label="Search keys" placeholder="Search by status, label or email" bind:value={q} />
+  <input aria-label="Search keys" placeholder="Search by status, label, email or seller" bind:value={q} />
   <Button variant="ghost" type="submit">Search</Button>
 </form>
 
@@ -145,7 +145,7 @@
 {:else}
   <table>
     <thead>
-      <tr><th>ID</th><th>Status</th><th>Label</th><th>Used by</th><th>Activated</th><th>Expires</th><th>PCs</th></tr>
+      <tr><th>ID</th><th>Status</th><th>Label</th><th>Made by</th><th>Used by</th><th>Activated</th><th>Expires</th><th>PCs</th></tr>
     </thead>
     <tbody>
       {#each keys as k (k.id)}
@@ -153,6 +153,7 @@
           <td><a href="/keys/{k.id}" onclick={link}>#{k.id}</a></td>
           <td><Badge status={k.status} /></td>
           <td>{k.label}</td>
+          <td>{k.seller ?? "You"}</td>
           <td>{who(k)}</td>
           <td>{day(k.redeemed_at)}</td>
           <td>{expiry(k)}</td>

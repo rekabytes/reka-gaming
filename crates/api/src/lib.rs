@@ -11,12 +11,14 @@ pub mod config;
 pub mod devices;
 pub mod error;
 pub mod keys;
+pub mod sellers;
 
 use axum::http::{header, HeaderValue};
 use axum::routing::{get, post};
 use axum::Router;
 use config::Config;
 use sqlx::PgPool;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -32,6 +34,8 @@ pub struct AppState {
     pub sign_in_slots: Arc<Semaphore>,
     /// Admin logins this minute: (minute, count). At most 5 a minute.
     pub login_gate: Arc<Mutex<(i64, u32)>>,
+    /// Seller logins this minute, per username: (minute, count).
+    pub seller_login_gate: Arc<Mutex<HashMap<String, (i64, u32)>>>,
 }
 
 impl AppState {
@@ -41,6 +45,7 @@ impl AppState {
             config: Arc::new(config),
             sign_in_slots: Arc::new(Semaphore::new(16)),
             login_gate: Arc::new(Mutex::new((0, 0))),
+            seller_login_gate: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
@@ -70,7 +75,8 @@ pub fn router(state: AppState) -> Router {
     public.with_state(state)
 }
 
-/// The admin API alone, for the internal ADMIN_BIND_ADDR listener.
+/// The admin API and the seller API, for the internal ADMIN_BIND_ADDR
+/// listener.
 pub fn admin_router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
@@ -79,8 +85,10 @@ pub fn admin_router(state: AppState) -> Router {
 }
 
 fn admin_routes(state: AppState) -> Router<AppState> {
-    admin::routes(state).layer(SetResponseHeaderLayer::overriding(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    ))
+    admin::routes(state.clone())
+        .merge(sellers::seller_routes(state))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
 }

@@ -85,24 +85,39 @@ pub async fn create(
     max_devices: i32,
 ) -> Result<Vec<NewKey>, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    let out = create_in(&mut tx, count, label, valid_days, max_devices, None).await?;
+    tx.commit().await?;
+    Ok(out)
+}
+
+/// Make `count` keys inside an open transaction, marked as made by `seller`
+/// when a seller made them.
+pub async fn create_in(
+    conn: &mut sqlx::PgConnection,
+    count: u32,
+    label: &str,
+    valid_days: Option<i32>,
+    max_devices: i32,
+    seller: Option<i64>,
+) -> Result<Vec<NewKey>, sqlx::Error> {
     let mut out = Vec::new();
     for _ in 0..count {
         let key = generate();
         let normalized = normalize(&key).unwrap_or_default();
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO activation_keys (key_hash, label, max_devices, valid_days, created_at)
-             VALUES ($1,$2,$3,$4,$5) RETURNING id",
+            "INSERT INTO activation_keys (key_hash, label, max_devices, valid_days, created_at, seller_id)
+             VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
         )
         .bind(key_hash(&normalized))
         .bind(label)
         .bind(max_devices)
         .bind(valid_days)
         .bind(now())
-        .fetch_one(&mut *tx)
+        .bind(seller)
+        .fetch_one(&mut *conn)
         .await?;
         out.push(NewKey { id, key });
     }
-    tx.commit().await?;
     Ok(out)
 }
 
@@ -121,9 +136,11 @@ pub struct KeyRow {
     pub expires_at: Option<i64>,
     pub devices: i64,
     pub last_active: Option<i64>,
+    /// The seller who made the key, or None for the admin's own keys.
+    pub seller: Option<String>,
 }
 
-fn status(
+pub(crate) fn status(
     revoked: Option<i64>,
     redeemed: Option<i64>,
     expires: Option<i64>,
@@ -141,15 +158,17 @@ fn status(
 }
 
 /// Every key, newest first. `filter` matches the status, or part of the
-/// label or the user's email.
+/// label, the user's email or the seller's name.
 pub async fn list(pool: &PgPool, filter: Option<&str>) -> Result<Vec<KeyRow>, sqlx::Error> {
     let timestamp = now();
     let rows = sqlx::query(
         "SELECT k.id, k.label, k.max_devices, k.valid_days, k.created_at, k.redeemed_at,
                 k.expires_at, k.revoked_at, u.email, u.name,
                 (SELECT count(*) FROM key_machines m WHERE m.key_id = k.id),
-                (SELECT max(last_seen) FROM key_machines m WHERE m.key_id = k.id)
+                (SELECT max(last_seen) FROM key_machines m WHERE m.key_id = k.id),
+                s.name
          FROM activation_keys k LEFT JOIN users u ON u.id = k.redeemed_by
+         LEFT JOIN sellers s ON s.id = k.seller_id
          ORDER BY k.id DESC",
     )
     .fetch_all(pool)
@@ -174,6 +193,7 @@ pub async fn list(pool: &PgPool, filter: Option<&str>) -> Result<Vec<KeyRow>, sq
                 name: row.get(9),
                 devices: row.get::<Option<i64>, _>(10).unwrap_or(0),
                 last_active: row.get(11),
+                seller: row.get(12),
             }
         })
         .filter(|row| match &filter {
@@ -185,6 +205,10 @@ pub async fn list(pool: &PgPool, filter: Option<&str>) -> Result<Vec<KeyRow>, sq
                         .email
                         .as_deref()
                         .is_some_and(|e| e.to_lowercase().contains(f))
+                    || row
+                        .seller
+                        .as_deref()
+                        .is_some_and(|s| s.to_lowercase().contains(f))
             }
         })
         .collect())

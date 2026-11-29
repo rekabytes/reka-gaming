@@ -241,6 +241,7 @@ mod tests {
             expires_at: Some(1_795_996_800 + 365 * 86400),
             devices: 2,
             last_active: None,
+            seller: None,
         };
         let unused = KeyRow {
             id: 13,

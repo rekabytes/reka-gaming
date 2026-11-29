@@ -1,5 +1,6 @@
 //! `reka-admin`. Env: BACKEND_URL (required), ADMIN_TOKEN_SECRET and
-//! ADMIN_URL_KEY (same as reka-api), ENV, BIND_ADDR (default 0.0.0.0:50105),
+//! ADMIN_URL_KEY (same as reka-api), SELLER_URL_KEY (the seller link; empty
+//! turns the seller page off), ENV, BIND_ADDR (default 0.0.0.0:50105),
 //! STATIC_DIR (the built pages). `reka-admin healthcheck` checks `/health`.
 
 use reka_admin::config::Config;

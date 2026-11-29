@@ -11,6 +11,9 @@
 //!   reach reka-api; the token from the HttpOnly cookie does.
 //! - On login, reka-api's token is checked with the shared secret before it is
 //!   stored in the cookie. A mismatch is a 502 that names the setting.
+//! - The seller page is the same, on its own: `/seller/login?key=<SELLER_URL_KEY>`,
+//!   its own cookie, and `/api/seller/v1/*` forwarded to reka-api's
+//!   `/seller/v1`. A seller cookie never opens an admin page or route.
 
 pub mod config;
 
@@ -63,7 +66,11 @@ pub fn router(state: AppState) -> Router {
         .route("/users", get(page))
         .route("/audit", get(page))
         .route("/alerts", get(page))
+        .route("/sellers", get(page))
+        .route("/seller/login", get(seller_login_page))
+        .route("/seller", get(seller_page))
         .route("/api/admin/v1/{*path}", any(proxy))
+        .route("/api/seller/v1/{*path}", any(seller_proxy))
         .nest_service("/assets", assets)
         .layer(SetResponseHeaderLayer::overriding(
             header::REFERRER_POLICY,
@@ -123,12 +130,72 @@ fn cookie_token(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, value)| value.to_owned())
 }
 
-fn signed_in(state: &AppState, headers: &HeaderMap) -> Option<String> {
-    let token = cookie_token(headers, state.config.cookie_name())?;
-    admin_token::verify(&token, &state.config.token_secret, now()).then_some(token)
+/// Which console a request belongs to. Each has its own cookie, key,
+/// allow-list and token audience.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side {
+    Admin,
+    Seller,
 }
 
-fn set_cookie(state: &AppState, value: &str, max_age: i64) -> HeaderValue {
+impl Side {
+    fn on(self, config: &Config) -> bool {
+        match self {
+            Side::Admin => config.configured(),
+            Side::Seller => config.sellers_on(),
+        }
+    }
+
+    fn cookie(self, config: &Config) -> &'static str {
+        match self {
+            Side::Admin => config.cookie_name(),
+            Side::Seller => config.seller_cookie_name(),
+        }
+    }
+
+    fn url_key(self, config: &Config) -> &str {
+        match self {
+            Side::Admin => &config.url_key,
+            Side::Seller => &config.seller_url_key,
+        }
+    }
+
+    fn upstream(self) -> &'static str {
+        match self {
+            Side::Admin => "admin/v1",
+            Side::Seller => "seller/v1",
+        }
+    }
+
+    fn verify(self, token: &str, secret: &str) -> bool {
+        match self {
+            Side::Admin => admin_token::verify(token, secret, now()),
+            Side::Seller => admin_token::verify_seller(token, secret, now()).is_some(),
+        }
+    }
+
+    fn allowed(self, path: &[&str], method: &Method) -> bool {
+        match self {
+            Side::Admin => allowed(path, method),
+            Side::Seller => seller_allowed(path, method),
+        }
+    }
+
+    fn login_again(self) -> &'static str {
+        match self {
+            Side::Admin => "Reopen your keyed login URL.",
+            Side::Seller => "Open your seller link again.",
+        }
+    }
+}
+
+fn signed_in(state: &AppState, headers: &HeaderMap, side: Side) -> Option<String> {
+    let token = cookie_token(headers, side.cookie(&state.config))?;
+    side.verify(&token, &state.config.token_secret)
+        .then_some(token)
+}
+
+fn set_cookie(state: &AppState, side: Side, value: &str, max_age: i64) -> HeaderValue {
     let secure = if state.config.production {
         "; Secure"
     } else {
@@ -136,7 +203,7 @@ fn set_cookie(state: &AppState, value: &str, max_age: i64) -> HeaderValue {
     };
     let text = format!(
         "{}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}",
-        state.config.cookie_name()
+        side.cookie(&state.config)
     );
     HeaderValue::from_str(&text).unwrap_or_else(|_| HeaderValue::from_static(""))
 }
@@ -184,8 +251,35 @@ async fn page(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !state.config.configured() {
         return not_found();
     }
-    if signed_in(&state, &headers).is_none() {
+    if signed_in(&state, &headers, Side::Admin).is_none() {
         return Redirect::to("/login").into_response();
+    }
+    index(&state).await
+}
+
+/// `/seller/login?key=...`: the seller sign-in form, only for SELLER_URL_KEY.
+async fn seller_login_page(
+    State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<KeyQuery>,
+) -> Response {
+    let config = &state.config;
+    match query.key {
+        Some(key)
+            if config.sellers_on() && admin_token::safe_equal(&key, &config.seller_url_key) =>
+        {
+            index(&state).await
+        }
+        _ => not_found(),
+    }
+}
+
+/// The seller's page. Without a valid seller cookie, go to `/seller/login`.
+async fn seller_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !state.config.sellers_on() {
+        return not_found();
+    }
+    if signed_in(&state, &headers, Side::Seller).is_none() {
+        return Redirect::to("/seller/login").into_response();
     }
     index(&state).await
 }
@@ -202,8 +296,19 @@ pub fn allowed(path: &[&str], method: &Method) -> bool {
         (["users", id, "ban" | "unban"], "POST") => id.parse::<i64>().is_ok(),
         (["alerts"], "GET") => true,
         (["audit"], "GET") => true,
+        (["sellers"], "GET" | "POST") => true,
+        (["sellers", id], "POST") => id.parse::<i64>().is_ok(),
+        (["sellers", id, "topup" | "disable" | "enable"], "POST") => id.parse::<i64>().is_ok(),
         _ => false,
     }
+}
+
+/// The paths and methods a seller's browser may reach on reka-api.
+pub fn seller_allowed(path: &[&str], method: &Method) -> bool {
+    matches!(
+        (path, method.as_str()),
+        (["session"], "GET" | "POST" | "DELETE") | (["me"], "GET") | (["keys"], "GET" | "POST")
+    )
 }
 
 /// A write must come from the page this server served: the Origin header
@@ -231,18 +336,27 @@ pub fn same_origin(headers: &HeaderMap, production: bool) -> bool {
         }
 }
 
-async fn proxy(
+async fn proxy(state: State<AppState>, path: Path<String>, request: Request) -> Response {
+    forward(state, path, request, Side::Admin).await
+}
+
+async fn seller_proxy(state: State<AppState>, path: Path<String>, request: Request) -> Response {
+    forward(state, path, request, Side::Seller).await
+}
+
+async fn forward(
     State(state): State<AppState>,
     Path(path): Path<String>,
     request: Request,
+    side: Side,
 ) -> Response {
     let config = state.config.clone();
-    if !config.configured() {
+    if !side.on(&config) {
         return not_found();
     }
     let parts: Vec<&str> = path.split('/').collect();
     let method = request.method().clone();
-    if !allowed(&parts, &method) {
+    if !side.allowed(&parts, &method) {
         return not_found();
     }
     let headers = request.headers().clone();
@@ -255,21 +369,21 @@ async fn proxy(
         );
     }
     let login = parts == ["session"] && method == Method::POST;
-    let token = signed_in(&state, &headers);
+    let token = signed_in(&state, &headers, side);
     if !login && token.is_none() {
         // An expired cookie can still be cleared.
         if parts == ["session"] && method == Method::DELETE {
             let mut response = StatusCode::NO_CONTENT.into_response();
             response
                 .headers_mut()
-                .insert(header::SET_COOKIE, set_cookie(&state, "", 0));
+                .insert(header::SET_COOKIE, set_cookie(&state, side, "", 0));
             return response;
         }
         return failure(
             StatusCode::UNAUTHORIZED,
             "admin_authentication_required",
             "Your session has expired.",
-            "Reopen your keyed login URL.",
+            side.login_again(),
         );
     }
     let query = request.uri().query().map(str::to_owned);
@@ -303,17 +417,29 @@ async fn proxy(
         }
     }
     if login {
-        let key_ok = body
+        let mut parsed = body
             .as_ref()
-            .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-            .and_then(|v| v.get("url_key").and_then(Value::as_str).map(str::to_owned))
-            .is_some_and(|key| admin_token::safe_equal(&key, &config.url_key));
+            .and_then(|b| serde_json::from_slice::<Value>(b).ok());
+        let key_ok = parsed
+            .as_ref()
+            .and_then(|v| v.get("url_key").and_then(Value::as_str))
+            .is_some_and(|key| admin_token::safe_equal(key, side.url_key(&config)));
         if !key_ok {
             return not_found();
         }
+        // reka-api checks the admin key itself; the seller key is checked
+        // only here, so it is taken out before the request goes on.
+        if side == Side::Seller {
+            if let Some(Value::Object(map)) = parsed.as_mut() {
+                map.remove("url_key");
+            }
+            body = parsed
+                .and_then(|v| serde_json::to_vec(&v).ok())
+                .map(Into::into);
+        }
     }
-    let mut url = format!("{}/admin/v1/{path}", config.backend);
-    if matches!(parts.as_slice(), ["keys"] | ["users"]) {
+    let mut url = format!("{}/{}/{path}", config.backend, side.upstream());
+    if side == Side::Admin && matches!(parts.as_slice(), ["keys"] | ["users"]) {
         if let Some(query) = query {
             url.push('?');
             url.push_str(&query);
@@ -361,7 +487,7 @@ async fn proxy(
         let token = serde_json::from_slice::<Value>(&raw)
             .ok()
             .and_then(|v| v.get("token").and_then(Value::as_str).map(str::to_owned))
-            .filter(|t| admin_token::verify(t, &config.token_secret, now()));
+            .filter(|t| side.verify(t, &config.token_secret));
         let Some(token) = token else {
             return failure(
                 StatusCode::BAD_GATEWAY,
@@ -379,7 +505,7 @@ async fn proxy(
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         headers.insert(
             header::SET_COOKIE,
-            set_cookie(&state, &token, admin_token::SESSION_SECONDS),
+            set_cookie(&state, side, &token, admin_token::SESSION_SECONDS),
         );
         return response;
     }
@@ -402,7 +528,7 @@ async fn proxy(
         out.insert(header::RETRY_AFTER, retry);
     }
     if parts == ["session"] && method == Method::DELETE {
-        out.insert(header::SET_COOKIE, set_cookie(&state, "", 0));
+        out.insert(header::SET_COOKIE, set_cookie(&state, side, "", 0));
     }
     response
 }
@@ -428,6 +554,28 @@ mod tests {
         assert!(!allowed(&["users", "7", "ban"], &Method::GET));
         assert!(!allowed(&["users", "x", "ban"], &Method::POST));
         assert!(allowed(&["alerts"], &Method::GET));
+        assert!(allowed(&["sellers"], &Method::POST));
+        assert!(allowed(&["sellers", "3"], &Method::POST));
+        assert!(allowed(&["sellers", "3", "topup"], &Method::POST));
+        assert!(!allowed(&["sellers", "x", "topup"], &Method::POST));
+        assert!(!allowed(&["sellers", "3"], &Method::DELETE));
+    }
+
+    #[test]
+    fn sellers_reach_only_their_own_routes() {
+        assert!(seller_allowed(&["session"], &Method::POST));
+        assert!(seller_allowed(&["me"], &Method::GET));
+        assert!(seller_allowed(&["keys"], &Method::POST));
+        for (path, method) in [
+            (&["keys", "1"][..], Method::GET),
+            (&["keys", "1", "reset-pcs"][..], Method::POST),
+            (&["keys", "1", "revoke"][..], Method::POST),
+            (&["users"][..], Method::GET),
+            (&["sellers"][..], Method::GET),
+            (&["me"][..], Method::POST),
+        ] {
+            assert!(!seller_allowed(path, &method), "{path:?} {method}");
+        }
     }
 
     fn headers(origin: &str, host: &str) -> HeaderMap {

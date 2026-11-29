@@ -39,6 +39,7 @@ docker load -i reka-0.1.3.tar
 openssl rand -hex 24      # Postgres password
 openssl rand -base64 48   # ADMIN_TOKEN_SECRET
 openssl rand -hex 16      # ADMIN_URL_KEY
+openssl rand -hex 16      # SELLER_URL_KEY, for the seller link
 ```
 
 Choose the admin username and password yourself. The password needs 8 or more
@@ -152,12 +153,29 @@ from `crates/api/.env`. The console has these pages:
 - Alerts: possible key sharing, a key used on a second PC or a sign-in copied
   to another PC, with a Ban button on each. `docs/accounts.md` explains the
   rules.
-- Audit: the last 100 admin sign-ins, key creations, revocations, PC resets,
-  bans and unbans.
+- Sellers: resellers and the free seller. Add one with a username, a
+  password, a price per key and an optional monthly cap; record each payment
+  as a top-up; change the price, cap or password; turn a seller off.
+  `docs/accounts.md`, Sellers, has the rules.
+- Audit: the last 100 admin and seller sign-ins, key creations, revocations,
+  PC resets, bans, unbans and seller changes.
 
 The URL key can end up in browser history and proxy logs. Do not share it.
 `reka-api keys list` and the other `keys` commands still work inside the api
 container.
+
+### The seller link
+
+Set `SELLER_URL_KEY` in `crates/admin/.env` and recreate the admin container.
+Sellers sign in at
+
+```
+https://<admin domain>/seller/login?key=<SELLER_URL_KEY>
+```
+
+with the username and password you gave them on the Sellers page. Give
+sellers only this link, never the admin one. Without `SELLER_URL_KEY` the
+seller page is 404.
 
 ## 7. Turn on activation
 

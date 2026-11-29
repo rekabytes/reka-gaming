@@ -48,3 +48,38 @@ test("alerts read as plain words", () => {
   assert.equal(alertText("second_pc"), "Used on a second PC");
   assert.equal(alertText("copied_session"), "Sign-in copied to another PC");
 });
+
+test("prices read and print in ringgit", async () => {
+  const { rm, toSen } = await import("../src/lib/format.js");
+  assert.equal(rm(2000), "RM 20");
+  assert.equal(rm(2050), "RM 20.50");
+  assert.equal(rm(0), "RM 0");
+  assert.equal(toSen("20"), 2000);
+  assert.equal(toSen("20.5"), 2050);
+  assert.equal(toSen("0"), 0);
+  assert.equal(toSen("-1"), null);
+  assert.equal(toSen("abc"), null);
+});
+
+test("the seller forms catch mistakes before sending", async () => {
+  const { validateSeller, validateTopup, validateMake } = await import("../src/lib/format.js");
+  const ok = { username: "ali_store", name: "Ali", password: "a long password", price: "20", cap: "" };
+  assert.equal(validateSeller(ok), null);
+  assert.match(validateSeller({ ...ok, username: "a b" }).message, /username/);
+  assert.match(validateSeller({ ...ok, password: "short" }).message, /password/);
+  assert.equal(validateSeller({ ...ok, password: "" }, { editing: true }), null);
+  assert.match(validateSeller({ ...ok, price: "twenty" }).message, /price/);
+  assert.match(validateSeller({ ...ok, cap: "0" }).message, /cap/);
+  assert.equal(validateTopup({ keys: "10", paid: "200" }), null);
+  assert.match(validateTopup({ keys: "0", paid: "200" }).message, /1 to 1000/);
+  assert.equal(validateMake({ label: "buyer", count: "1" }), null);
+  assert.match(validateMake({ label: " ", count: "1" }).message, /who/);
+  assert.match(validateMake({ label: "b", count: "11" }).message, /1 to 10/);
+});
+
+test("a seller's limit reads plainly", async () => {
+  const { limitText } = await import("../src/lib/format.js");
+  assert.equal(limitText({ free: false, balance: 3, monthly_cap: null, made_this_month: 0 }), "3 keys paid for");
+  assert.equal(limitText({ free: true, balance: 0, monthly_cap: 20, made_this_month: 4 }), "4 of 20 made this month");
+  assert.equal(limitText({ free: true, balance: 0, monthly_cap: null, made_this_month: 4 }), "No limit");
+});

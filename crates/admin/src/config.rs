@@ -9,6 +9,10 @@ pub struct Config {
     pub backend: String,
     pub token_secret: String,
     pub url_key: String,
+    /// SELLER_URL_KEY: the key in the seller link, `/seller/login?key=...`.
+    /// Empty turns the seller page off (404). Give sellers this link, never
+    /// the admin one.
+    pub seller_url_key: String,
     pub production: bool,
     pub bind_addr: String,
     /// The built admin pages (`frontend/dist`).
@@ -57,10 +61,18 @@ impl Config {
                 "Production admin needs ADMIN_TOKEN_SECRET of 32+ characters and ADMIN_URL_KEY of 16+ characters.".into(),
             );
         }
+        let seller_url_key = value("SELLER_URL_KEY");
+        if production && !seller_url_key.is_empty() && seller_url_key.len() < 16 {
+            return Err("Production SELLER_URL_KEY needs 16+ characters, or leave it empty to turn the seller page off.".into());
+        }
+        if !seller_url_key.is_empty() && seller_url_key == url_key {
+            return Err("SELLER_URL_KEY must differ from ADMIN_URL_KEY, so a seller link never opens the admin login.".into());
+        }
         Ok(Self {
             backend: url.as_str().trim_end_matches('/').to_owned(),
             token_secret,
             url_key,
+            seller_url_key,
             production,
             bind_addr: Some(value("BIND_ADDR"))
                 .filter(|v| !v.trim().is_empty())
@@ -82,6 +94,19 @@ impl Config {
             "__Host-reka_admin_token"
         } else {
             "reka_admin_token"
+        }
+    }
+
+    /// The seller page is on: the admin is configured and SELLER_URL_KEY set.
+    pub fn sellers_on(&self) -> bool {
+        self.configured() && !self.seller_url_key.is_empty()
+    }
+
+    pub fn seller_cookie_name(&self) -> &'static str {
+        if self.production {
+            "__Host-reka_seller_token"
+        } else {
+            "reka_seller_token"
         }
     }
 }
@@ -127,5 +152,26 @@ mod tests {
         let ok = config(&strong).unwrap();
         assert!(ok.configured());
         assert_eq!(ok.cookie_name(), "__Host-reka_admin_token");
+        assert!(!ok.sellers_on());
+    }
+
+    #[test]
+    fn the_seller_link_has_its_own_strong_key() {
+        let base = [
+            ("BACKEND_URL", "http://api:50100"),
+            ("ENV", "production"),
+            ("ADMIN_TOKEN_SECRET", "0123456789abcdef0123456789abcdef"),
+            ("ADMIN_URL_KEY", "0123456789abcdef"),
+        ];
+        let with = |key: &'static str| {
+            let mut pairs = base.to_vec();
+            pairs.push(("SELLER_URL_KEY", key));
+            config(&pairs)
+        };
+        assert!(with("short").is_err());
+        assert!(with("0123456789abcdef").is_err(), "same as the admin key");
+        let ok = with("fedcba9876543210").unwrap();
+        assert!(ok.sellers_on());
+        assert_eq!(ok.seller_cookie_name(), "__Host-reka_seller_token");
     }
 }

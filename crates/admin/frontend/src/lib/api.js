@@ -1,8 +1,10 @@
-// Every call to reka-admin's same-origin /api/admin/v1 proxy. A failure is
+// Every call to reka-admin's same-origin proxies: /api/admin/v1 for the
+// console, /api/seller/v1 for the seller page. A failure is
 // always an error object { status, code, message, action }, never a raw
 // response, so pages render it with ErrorNote and never parse text.
 
-const BASE = "/api/admin/v1";
+const ADMIN = "/api/admin/v1";
+const SELLER = "/api/seller/v1";
 
 /** Shape any failure. Exported for tests. */
 export function toError(status, body) {
@@ -29,10 +31,20 @@ export function signedOut(error) {
   return error?.status === 401;
 }
 
-export async function api(path, { method = "GET", body } = {}) {
+/** A call to the admin console's API. */
+export function api(path, options) {
+  return request(ADMIN + path, options);
+}
+
+/** A call to the seller page's API. */
+export function sellerApi(path, options) {
+  return request(SELLER + path, options);
+}
+
+async function request(url, { method = "GET", body } = {}) {
   let response;
   try {
-    response = await fetch(BASE + path, {
+    response = await fetch(url, {
       method,
       credentials: "same-origin",
       headers: body === undefined ? { Accept: "application/json" } : {

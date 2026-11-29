@@ -39,6 +39,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/admin/v1/users/{id}/unban", post(unban))
         .route("/admin/v1/alerts", get(alerts))
         .route("/admin/v1/audit", get(audit))
+        .merge(crate::sellers::admin_routes())
         .route_layer(middleware::from_fn_with_state(state, authorize));
     Router::new()
         .route(
@@ -217,6 +218,7 @@ fn key_json(row: &KeyRow) -> Value {
         "expires_at": row.expires_at,
         "devices": row.devices,
         "last_active": row.last_active,
+        "seller": row.seller,
     })
 }
 

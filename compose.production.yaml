@@ -49,6 +49,7 @@ services:
       BACKEND_URL: http://api:50110
       BIND_ADDR: 0.0.0.0:50105
     # Open https://<your admin domain>/login?key=<ADMIN_URL_KEY> through a TLS proxy.
+    # Sellers use https://<your admin domain>/seller/login?key=<SELLER_URL_KEY>.
     ports:
       - "127.0.0.1:50105:50105"
     depends_on:

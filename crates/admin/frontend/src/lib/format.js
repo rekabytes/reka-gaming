@@ -67,3 +67,70 @@ export function alertText(kind) {
   if (kind === "copied_session") return "Sign-in copied to another PC";
   return kind;
 }
+
+/** Sen as "RM 20" or "RM 20.50". */
+export function rm(sen) {
+  if (typeof sen !== "number" || !Number.isFinite(sen)) return "-";
+  const whole = Math.floor(sen / 100);
+  const cents = sen % 100;
+  return cents ? `RM ${whole}.${String(cents).padStart(2, "0")}` : `RM ${whole}`;
+}
+
+/** "20" or "20.50" ringgit typed in a form, as sen. Null when it is not a price. */
+export function toSen(text) {
+  const t = String(text ?? "").trim();
+  if (!/^\d{1,6}(\.\d{1,2})?$/.test(t)) return null;
+  const [whole, part = ""] = t.split(".");
+  return +whole * 100 + +part.padEnd(2, "0");
+}
+
+const fail = (message, action) => ({ status: 400, code: "invalid", message, action });
+const whole = (v) => /^\d+$/.test(String(v ?? "").trim());
+
+/**
+ * Check the add-or-edit seller form. `editing` allows an empty password,
+ * which keeps the current one.
+ */
+export function validateSeller({ username, name, password, price, cap }, { editing = false } = {}) {
+  if (!editing && !/^[a-z0-9._-]{3,32}$/.test(String(username ?? "").trim().toLowerCase())) {
+    return fail("The username must be 3 to 32 letters, digits, dots, dashes or underscores.", "For example \"ali_store\".");
+  }
+  const n = String(name ?? "").trim();
+  if (!n || n.length > 60) return fail("Give the seller a name of up to 60 characters.", "For example their Discord name.");
+  const p = String(password ?? "");
+  if ((!editing || p) && (p.length < 10 || p.length > 200)) {
+    return fail("The password must be 10 to 200 characters.", "Use a long random password and send it to the seller privately.");
+  }
+  if (toSen(price) === null) return fail("Type the price per key in RM.", "For example 20, or 0 for a free seller.");
+  if (String(cap ?? "").trim() !== "" && (!whole(cap) || +cap < 1 || +cap > 10000)) {
+    return fail("The monthly cap must be 1 to 10,000 keys.", "Leave it empty for no cap.");
+  }
+  return null;
+}
+
+/** Check a top-up: how many keys, and what was paid. */
+export function validateTopup({ keys, paid }) {
+  if (!whole(keys) || +keys < 1 || +keys > 1000) return fail("Add 1 to 1000 keys.", "Type a whole number.");
+  if (toSen(paid) === null) return fail("Type what the seller paid, in RM.", "For example 200 for 10 keys at RM 20.");
+  return null;
+}
+
+/** Check the seller's make-keys form. */
+export function validateMake({ label, count }) {
+  const l = String(label ?? "").trim();
+  if (!l) return fail("Write who the key is for.", "For example the buyer's Discord name.");
+  if (l.length > 100) return fail("That is too long.", "Use 100 characters or fewer.");
+  if (!whole(count) || +count < 1 || +count > 10) return fail("You can make 1 to 10 keys at a time.", "Type a whole number.");
+  return null;
+}
+
+/** What still limits a seller, in words. */
+export function limitText(s) {
+  if (!s) return "";
+  const keys = (n) => `${n} key${n === 1 ? "" : "s"}`;
+  const parts = [];
+  if (!s.free) parts.push(`${keys(s.balance)} paid for`);
+  if (s.monthly_cap) parts.push(`${s.made_this_month} of ${s.monthly_cap} made this month`);
+  if (!parts.length) return "No limit";
+  return parts.join(", ");
+}

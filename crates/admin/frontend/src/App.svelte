@@ -8,10 +8,14 @@
   import Users from "./features/users/Users.svelte";
   import Audit from "./features/audit/Audit.svelte";
   import Alerts from "./features/alerts/Alerts.svelte";
+  import Sellers from "./features/sellers/Sellers.svelte";
+  import SellerLogin from "./features/seller/SellerLogin.svelte";
+  import SellerHome from "./features/seller/SellerHome.svelte";
 
   const NAV = [
     { href: "/keys", label: "Keys" },
     { href: "/users", label: "Users" },
+    { href: "/sellers", label: "Sellers" },
     { href: "/alerts", label: "Alerts" },
     { href: "/audit", label: "Audit" },
   ];
@@ -34,7 +38,16 @@
   }
 </script>
 
-{#if route.path === "/login"}
+{#if route.path === "/seller/login"}
+  <SellerLogin />
+{:else if route.path === "/seller/signed-out"}
+  <main class="center">
+    <h1>Signed out</h1>
+    <p class="dim">Open your seller link to sign in again.</p>
+  </main>
+{:else if route.path.startsWith("/seller")}
+  <SellerHome />
+{:else if route.path === "/login"}
   <Login />
 {:else if route.path === "/signed-out"}
   <main class="center">
@@ -59,6 +72,8 @@
         {#key keyId}<KeyDetail id={keyId} />{/key}
       {:else if section === "/users"}
         <Users />
+      {:else if section === "/sellers"}
+        <Sellers />
       {:else if section === "/alerts"}
         <Alerts />
       {:else if section === "/audit"}
