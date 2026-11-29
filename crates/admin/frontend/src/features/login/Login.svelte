@@ -32,9 +32,8 @@
     try {
       await api("/session", { method: "POST", body: { username, password, url_key: urlKey } });
       password = "";
-      // Drop the key from the address bar and history.
-      history.replaceState(null, "", "/keys");
-      go("/keys");
+      // Replace the keyed URL so the key leaves the address bar and history.
+      go("/keys", { replace: true });
     } catch (thrown) {
       error =
         thrown.status === 401

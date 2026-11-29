@@ -2,17 +2,25 @@
 
 export const route = $state({ path: location.pathname, search: location.search });
 
-window.addEventListener("popstate", () => {
+function sync() {
   route.path = location.pathname;
   route.search = location.search;
-});
+}
 
-export function go(path) {
-  if (path === location.pathname + location.search) return;
-  history.pushState(null, "", path);
+window.addEventListener("popstate", sync);
+
+/**
+ * Show `path`. `replace` swaps the current history entry instead of adding
+ * one, which the login page uses so the keyed URL leaves the history.
+ * The route state is always updated, even when the address already matches.
+ */
+export function go(path, { replace = false } = {}) {
   const url = new URL(path, location.origin);
-  route.path = url.pathname;
-  route.search = url.search;
+  if (url.pathname + url.search !== location.pathname + location.search) {
+    if (replace) history.replaceState(null, "", url.pathname + url.search);
+    else history.pushState(null, "", url.pathname + url.search);
+  }
+  sync();
 }
 
 /** Turn an <a> click into in-page navigation. */
