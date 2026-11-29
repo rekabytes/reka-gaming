@@ -3,10 +3,12 @@
 Reka's server is three containers: Postgres, `reka-api` and `reka-admin`.
 Each release tag pushes the two Reka images to GHCR for linux/amd64:
 
-- `ghcr.io/rekabytes/reka-api:X.Y.Z`: sign-in, accounts, activation keys and
-  the admin API. It listens on 50100.
+- `ghcr.io/rekabytes/reka-api:X.Y.Z`: sign-in, accounts and activation keys
+  on 50100, the public port. The admin API listens on a second port, 50110,
+  set by `ADMIN_BIND_ADDR`. Do not publish 50110: only reka-admin talks to it,
+  over the Docker network.
 - `ghcr.io/rekabytes/reka-admin:X.Y.Z`: the admin console pages. It forwards
-  `/api/admin/v1/*` to reka-api and listens on 50105.
+  `/api/admin/v1/*` to reka-api's admin port and listens on 50105.
 
 `compose.production.yaml` runs all three. The admin follows Rooxcode's operator
 console: a keyed login URL, a username and password that only reka-api knows,

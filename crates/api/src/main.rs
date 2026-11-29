@@ -1,5 +1,7 @@
 //! `reka-api`. Env: DATABASE_URL (required), BIND_ADDR (default
-//! 0.0.0.0:50100), REKA_AUTH_ISSUER and REKA_AUTH_CLIENT_ID (sign-in).
+//! 0.0.0.0:50100), REKA_AUTH_ISSUER and REKA_AUTH_CLIENT_ID (sign-in),
+//! ADMIN_BIND_ADDR (the internal admin listener; required in production when
+//! the admin is on).
 //!
 //! `reka-api keys ...` creates and lists activation keys; run it with no
 //! further arguments for the usage. `reka-api healthcheck` asks the running server for `/health` and exits 0
@@ -80,12 +82,25 @@ async fn main() {
         eprintln!("REKA_AUTH_ISSUER and REKA_AUTH_CLIENT_ID are not set: sign-in is off.");
     }
     let bind = config.bind_addr.clone();
+    let admin_bind = config.admin_bind_addr.clone();
     let listener = tokio::net::TcpListener::bind(&bind)
         .await
         .unwrap_or_else(|e| fail(format!("Could not listen on {bind}: {e}")));
     println!("reka-api listening on {bind}");
-    let app = router(AppState::new(pool, config));
-    axum::serve(listener, app)
+    let state = AppState::new(pool, config);
+    if let Some(admin_bind) = admin_bind {
+        let admin_listener = tokio::net::TcpListener::bind(&admin_bind)
+            .await
+            .unwrap_or_else(|e| fail(format!("Could not listen on {admin_bind}: {e}")));
+        println!("reka-api admin API on {admin_bind} only");
+        let admin_app = reka_api::admin_router(state.clone());
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(admin_listener, admin_app).await {
+                fail(format!("The admin listener stopped: {e}"));
+            }
+        });
+    }
+    axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

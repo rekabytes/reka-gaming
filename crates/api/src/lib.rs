@@ -45,6 +45,8 @@ impl AppState {
     }
 }
 
+/// The public API. It includes `/admin/v1` only when no ADMIN_BIND_ADDR is
+/// set (local development); otherwise the admin API is on `admin_router`.
 pub fn router(state: AppState) -> Router {
     let v1 = Router::new()
         .route("/auth", get(auth::configuration))
@@ -57,13 +59,28 @@ pub fn router(state: AppState) -> Router {
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),
         ));
-    let admin = admin::routes(state.clone()).layer(SetResponseHeaderLayer::overriding(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store"),
-    ));
+    let public = Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .nest("/v1", v1);
+    let public = if state.config.admin_bind_addr.is_none() {
+        public.merge(admin_routes(state.clone()))
+    } else {
+        public
+    };
+    public.with_state(state)
+}
+
+/// The admin API alone, for the internal ADMIN_BIND_ADDR listener.
+pub fn admin_router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
-        .nest("/v1", v1)
-        .merge(admin)
+        .merge(admin_routes(state.clone()))
         .with_state(state)
+}
+
+fn admin_routes(state: AppState) -> Router<AppState> {
+    admin::routes(state).layer(SetResponseHeaderLayer::overriding(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    ))
 }

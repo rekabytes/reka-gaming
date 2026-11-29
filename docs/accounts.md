@@ -83,7 +83,9 @@ setting needs sign-in configured, because a key belongs to an account.
 
 ### Making and checking keys
 
-Use the admin console. `docs/self-hosting.md` covers setting it up. It
+Use the admin console. `docs/self-hosting.md` covers setting it up. The admin
+API is not on the public API address: reka-api serves `/admin/v1` only on
+`ADMIN_BIND_ADDR`, an internal port that only reka-admin reaches. It
 follows Rooxcode's operator console: open `/login?key=<ADMIN_URL_KEY>` on the
 admin domain and sign in with `ADMIN_USERNAME` and `ADMIN_PASSWORD`. The
 console lists keys and who used them, creates keys, revokes them, lists users

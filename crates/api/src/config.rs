@@ -37,6 +37,11 @@ pub struct Config {
     /// `ENV=production` enforces strong admin values. Default development.
     pub production: bool,
     pub admin: Option<AdminCredentials>,
+    /// `ADMIN_BIND_ADDR`: a second, internal listener for `/admin/v1`. When
+    /// set, the public listener on BIND_ADDR has no admin routes at all, so the
+    /// admin API is reachable only from where reka-admin runs. Required in
+    /// production when the admin is on.
+    pub admin_bind_addr: Option<String>,
 }
 
 impl Config {
@@ -104,6 +109,18 @@ impl Config {
             token_secret,
             url_key,
         });
+        let admin_bind_addr = value("ADMIN_BIND_ADDR");
+        if production && admin.is_some() && admin_bind_addr.is_none() {
+            return Err(
+                "ENV=production with the admin on needs ADMIN_BIND_ADDR, an internal address \
+                        such as 0.0.0.0:50110 that is not published, so the admin API is not on \
+                        the public API address."
+                    .into(),
+            );
+        }
+        if admin_bind_addr.as_deref() == Some(bind_addr.as_str()) {
+            return Err("ADMIN_BIND_ADDR must differ from BIND_ADDR.".into());
+        }
         Ok(Self {
             database_url,
             bind_addr,
@@ -111,6 +128,7 @@ impl Config {
             activation_required,
             production,
             admin,
+            admin_bind_addr,
         })
     }
 }
@@ -175,11 +193,32 @@ mod tests {
             ("ADMIN_PASSWORD", "long enough"),
             ("ADMIN_TOKEN_SECRET", "0123456789abcdef0123456789abcdef"),
             ("ADMIN_URL_KEY", "0123456789abcdef"),
+            ("ADMIN_BIND_ADDR", "0.0.0.0:50110"),
         ];
         let admin = config(&strong).unwrap().admin.unwrap();
         assert_eq!(admin.username, "root");
         assert_eq!(format!("{admin:?}"), "AdminCredentials { .. }");
         assert!(config(&[("DATABASE_URL", "x"), ("ENV", "staging")]).is_err());
+        // Production refuses to put the admin API on the public listener.
+        let public_admin: Vec<_> = strong
+            .iter()
+            .filter(|(k, _)| *k != "ADMIN_BIND_ADDR")
+            .copied()
+            .collect();
+        assert!(config(&public_admin)
+            .unwrap_err()
+            .contains("ADMIN_BIND_ADDR"));
+        let same: Vec<_> = strong
+            .iter()
+            .map(|(k, v)| {
+                if *k == "ADMIN_BIND_ADDR" {
+                    (*k, "0.0.0.0:50100")
+                } else {
+                    (*k, *v)
+                }
+            })
+            .collect();
+        assert!(config(&same).is_err());
     }
 
     #[test]

@@ -25,6 +25,9 @@ services:
     env_file: ./crates/api/.env
     environment:
       BIND_ADDR: 0.0.0.0:50100
+      # The admin API listens here only. Not published, so only the admin
+      # container reaches it; the public API on 50100 has no admin routes.
+      ADMIN_BIND_ADDR: 0.0.0.0:50110
     # Only this machine can reach it. Put a TLS proxy in front for the app.
     ports:
       - "127.0.0.1:50100:50100"
@@ -43,7 +46,7 @@ services:
     image: ghcr.io/rekabytes/reka-admin:${REKA_VERSION:?Set REKA_VERSION to the published image version}
     env_file: ./crates/admin/.env
     environment:
-      BACKEND_URL: http://api:50100
+      BACKEND_URL: http://api:50110
       BIND_ADDR: 0.0.0.0:50105
     # Open https://<your admin domain>/login?key=<ADMIN_URL_KEY> through a TLS proxy.
     ports:

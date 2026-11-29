@@ -808,3 +808,33 @@ async fn admin_logins_are_limited_to_five_a_minute() {
     assert_eq!(response.headers()[header::RETRY_AFTER], "60");
     db.drop_db().await;
 }
+
+#[tokio::test]
+async fn with_an_admin_port_the_public_api_has_no_admin_routes() {
+    let mut env = ADMIN_ENV.to_vec();
+    env.push(("ADMIN_BIND_ADDR", "127.0.0.1:50110"));
+    let Some(db) = TestDb::with(&env).await else {
+        return;
+    };
+    let login = || admin_login("root", "correct horse", "fixture-url-key-0123");
+    // The public listener does not know the admin routes at all.
+    let public = router(db.state.clone()).oneshot(login()).await.unwrap();
+    assert_eq!(public.status(), StatusCode::NOT_FOUND);
+    let public = router(db.state.clone())
+        .oneshot(admin("GET", "/admin/v1/keys", "x", None))
+        .await
+        .unwrap();
+    assert_eq!(public.status(), StatusCode::NOT_FOUND);
+    // The internal listener serves them, and nothing else.
+    let internal = reka_api::admin_router(db.state.clone())
+        .oneshot(login())
+        .await
+        .unwrap();
+    assert_eq!(internal.status(), StatusCode::OK);
+    let internal = reka_api::admin_router(db.state.clone())
+        .oneshot(Request::get("/v1/auth").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(internal.status(), StatusCode::NOT_FOUND);
+    db.drop_db().await;
+}
