@@ -1,7 +1,7 @@
 // The download page offers exactly one installer, for the visitor's OS.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { detectOs, releaseInfo, DOWNLOADS, size } from "../public/detect.js";
+import { detectOs, releaseInfo, DOWNLOADS, size, downloadDetail } from "../public/detect.js";
 
 const ua = {
   windows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
@@ -44,4 +44,11 @@ test("version and size come from the release", () => {
   assert.equal(releaseInfo(release, DOWNLOADS.windows.file).size, "");
   assert.equal(releaseInfo(null, DOWNLOADS.mac.file), null);
   assert.equal(size(0), "");
+});
+
+test("the line under the button adds the size once the release is known", () => {
+  assert.equal(downloadDetail(DOWNLOADS.windows, null), DOWNLOADS.windows.detail);
+  assert.equal(downloadDetail(DOWNLOADS.mac, { size: "9.3 MB" }), `${DOWNLOADS.mac.detail} · 9.3 MB`);
+  assert.equal(downloadDetail(DOWNLOADS.mac, { size: "" }), DOWNLOADS.mac.detail);
+  assert.equal(downloadDetail(undefined, null), "");
 });

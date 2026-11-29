@@ -53,3 +53,9 @@ export function releaseInfo(release, file) {
     size: size(asset?.size),
   };
 }
+
+/** The line under the download button: what the file is, plus its size once known. */
+export function downloadDetail(pick, info) {
+  if (!pick) return "";
+  return [pick.detail, info?.size].filter(Boolean).join(" · ");
+}
