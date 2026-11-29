@@ -1019,25 +1019,110 @@ exist again. Kept for the reasoning only.
   `com.apple.provenance` xattrs; harmless). Cloudflare: game.submini.art.
   Verified live over HTTPS with CSP, DENY framing, nosniff, no-referrer.
 
+## Windows extraction, Ascendara's rules (2026-11-29)
+
+- A user on Windows got "The archive contains an unsafe path and was not
+  extracted" for MECCHA CHAMELEON. Not antivirus: `extract.rs` refused any
+  `\` in entry names, and unrar on Windows reports `Game\bin\game.exe`, so
+  nearly every Windows RAR failed. The user asked to copy Ascendara.
+- Now ported from Ascendara (`binaries/AscendaraDownloader/src/util.rs`
+  `clean_member_name` + `member_path`, `archive.rs` extract_rar/zip, read
+  through `gh api repos/ascendara/Ascendara/contents/...`; no local clone):
+  `\` and `/` are separators; refuse empty, absolute, drive letter, and any
+  part that is empty, `.`, `..`, ends in space or dot, has a control char or
+  `:<>"|?*`, or is a device name (CON, PRN, AUX, NUL, CONIN$, CONOUT$,
+  COM1-9, LPT1-9). No writing through symlinks or reparse points. Skip dirs,
+  links (`rar_link`, zip `is_symlink`), split-before RAR parts, `.url` and
+  `_CommonRedist`. RAR opens with password `steamrip.com`; each RAR file must
+  match `unpacked_size`. Ascendara's own name tests are ported verbatim.
+- Not checked on a real Windows RAR. A failed download keeps its archive
+  parts; the user re-downloads after updating.
+
 ## Current state (2026-11-29, end of session)
 
-- Released and live: v0.1.7 (tag on 42e4f5d). rkb runs api, admin and site
-  0.1.7-era code; migrations 0001-0004 applied; backup
-  `backups/reka-before-0.1.7.sql.gz`; old files `compose.yaml.before-0.1.7`,
-  `compose.yaml.before-site`, `.env.before-0.1.7`.
+- Released and live: v0.1.8 (tag on 2961ad4; commits 866e90b extraction fix,
+  ecadbbd loading fixes, 000c3e8 Library art, 0afe70e download site, eed6076
+  docs). Everything is committed and pushed; the working tree was clean.
+- rkb: api and admin 0.1.8, site (nginx:alpine, files identical to the tag),
+  Postgres with migrations 0001-0004, REKA_ACTIVATION_REQUIRED=true. Backups
+  `backups/reka-before-0.1.7.sql.gz` and `reka-before-0.1.8.sql.gz`; old
+  files `compose.yaml.before-0.1.7`, `compose.yaml.before-site`,
+  `.env.before-0.1.7`, `.env.before-0.1.8`.
+- Live and checked: api-rkb.submini.art (admin API 404 there),
+  ad-game.submini.art (keyed login, sign-in works), game.submini.art (200,
+  links resolve to the latest release).
 - v0.1.6 is a tag with NO published release: its api-test failed on a test
   database drop race (fixed with `DROP DATABASE ... WITH (FORCE)`).
 - Updater: the user generated the key (`~/.tauri/reka-gaming.key`, private,
   never touch it) and set the TAURI_SIGNING_PRIVATE_KEY(_PASSWORD) secrets;
-  the public key is in tauri.conf.json. Apps older than v0.1.6 have no
-  updater, so every user installs v0.1.7 by hand once.
-- Not done: the admin URL key that appeared in a user screenshot was NOT
+  the public key is in tauri.conf.json. Apps before v0.1.6 have no updater;
+  v0.1.8 is the first release a v0.1.7 install can update to by itself.
+- Not done or not checked: the admin URL key from a user screenshot is NOT
   rotated (user said "not now"). Downloads still come straight from the
   Ascendara index (option 2, our own links behind the API, not started).
-  Nobody has tested the in-app update on a real install, the Windows machine
-  ID on Windows, or the download page in a real browser.
-- Uncommitted at the end of this session: the loading-flicker fixes
-  (Delayed, Skeleton, motion tokens, per-tab caches, reduce-motion fix), the
-  Library redesign (banner + art cards), the download site, and the related
-  docs, CI and memory edits. Ask before committing; the user commits on
-  request only.
+  Nobody has tested the in-app update 0.1.7 -> 0.1.8, the Windows extraction
+  fix on a real RAR, the Windows machine ID on Windows, or the download page
+  and Library redesign in a real browser or app window.
+- Shell gotcha: macOS `shasum` and Linux `sha256sum` print paths
+  differently, so compare site files one by one, not as one combined hash.
+
+## Download site restyle: Launcher dark + three.js (2026-11-29)
+
+- User picked direction A (match the app palette) and a background-only scene.
+  site/public/scene.js: pure gates shouldRender/pixelRatio + start(); one
+  Points cloud (1400) + GridHelper horizon, DPR capped 1.5, pauses on
+  visibilitychange and when scrolled out, disposes on stop.
+- three.js r180 vendored at site/public/vendor/ (three.module.min.js +
+  three.core.min.js, 708K). The min build is NOT standalone: it imports
+  ./three.core.min.js, so both files must ship. No CDN, so nginx CSP unchanged.
+- Loaded by dynamic import in site.js AFTER the download button is wired;
+  failure returns null and body keeps the CSS glow (no .has-scene class).
+  Canvas hidden by CSS under 768px and for prefers-reduced-motion, and the JS
+  gate refuses those too. Tests: site/tests/scene.test.js (8), CI command
+  node --test site/tests/*.test.js unchanged.
+- Do: keep every id (download, download-label, download-detail, version,
+  other-link) and the exact SmartScreen / xattr wording; the builds are
+  unsigned, so those steps are load-bearing. Trap: `new THREE.GridHelper?.()`
+  is a SyntaxError (optional chain after new). Why: it broke the whole module,
+  so even the pure tests failed to import.
+- PointsMaterial without a map draws hard SQUARES (looked like pixel noise).
+  Fixed with a 32px radial-gradient CanvasTexture + AdditiveBlending,
+  depthWrite false, size 0.16; generated in-page so CSP needs no data: img-src.
+  map.dispose() added to stop().
+- Verified in a real browser at 127.0.0.1:50107: scene renders, no console
+  errors, live version 0.1.8 filled in, only the visitor's OS install panel
+  visible, no-WebGL path returns null with the button intact.
+
+## Download page redesign (2026-11-29)
+
+- game.submini.art redesigned from a mockup the user approved: floating top
+  bar, hero with one OS download button, a Library app window drawn in CSS
+  (no screenshots yet), feature cards, Pricing (RM 58 lifetime key, one PC
+  per key), how to order via Discord https://discord.gg/cQsJX5gbt or Telegram
+  https://t.me/rekagaming_official, install help, closing download button.
+- The user asked to remove GitHub from the page: no GitHub links or text.
+  The installer URLs still point at GitHub release assets, which is fine.
+- nginx CSP is `style-src 'self'`: inline `style=""` attributes are blocked,
+  so every style lives in site.css. Icons are an inline SVG sprite.
+- A three.js particle background (`scene.js`, `vendor/`, `tests/scene.test.js`)
+  was tried, never committed, and deleted at the user's request. Keep the page
+  free of heavy libraries; the CSS glow is the background.
+
+## Sellers: resellers and the free seller (2026-11-29)
+
+- The user's terms: RM 20 a key for resellers, paid up front on Discord or
+  Telegram (no online payment: Stripe will not take a game site). One free
+  seller at RM 0 with a cap of 20 keys a month. Only the admin resets PCs or
+  revokes keys.
+- Built: migration `0005_sellers.sql`; `crates/api/src/sellers.rs` (seller
+  API `/seller/v1` and admin `/admin/v1/sellers*`, both on the internal admin
+  listener); `reka_db::admin_token::{issue_seller, verify_seller}` with
+  audience `reka-seller`; reka-admin `Side::{Admin, Seller}` in `lib.rs` with
+  `/seller/login?key=<SELLER_URL_KEY>`, its own cookie and allow-list; Svelte
+  `features/sellers/Sellers.svelte` (admin) and `features/seller/` (seller).
+- Balance is in keys, not ringgit. Prices are stored in sen. A seller's
+  monthly cap resets at midnight Malaysia time (UTC+8), `sellers::month_start`.
+- The free seller is not a separate role: a seller with price 0.
+- Going live needs `SELLER_URL_KEY` in `admin.env` on rkb (16+ characters,
+  different from ADMIN_URL_KEY). Until it is set, the seller page is 404 but
+  the Sellers admin page works.
