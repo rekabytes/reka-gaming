@@ -2,6 +2,8 @@
   // A catalog card. Art arrives from the rate-limited cover queue; until then a
   // neutral placeholder holds the exact space so the row never reflows.
   import { requestCover, coverFor, hasCover, onCovers } from "../covers.js";
+  import Skeleton from "./Skeleton.svelte";
+  import Delayed from "./Delayed.svelte";
 
   let { game, onOpen = null } = $props();
 
@@ -42,7 +44,8 @@
       <img {src} alt="" loading="lazy" decoding="async" />
     {:else}
       <span class="fallback" aria-hidden="true">{initials}</span>
-      {#if !settled}<span class="shimmer" aria-hidden="true"></span>{/if}
+      <!-- Cached covers settle at once; only a slow cover gets a skeleton. -->
+      {#if !settled}<Delayed when={!settled}><Skeleton fill radius="0" /></Delayed>{/if}
     {/if}
     <span class="scrim" aria-hidden="true"></span>
 
@@ -103,27 +106,6 @@
     font-size: 1.6rem;
     font-weight: 700;
     letter-spacing: 0.04em;
-  }
-
-  .shimmer {
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(
-      100deg,
-      transparent 20%,
-      var(--bg-hover) 45%,
-      transparent 70%
-    );
-    animation: sweep 1.6s ease-in-out infinite;
-  }
-
-  @keyframes sweep {
-    from {
-      transform: translateX(-60%);
-    }
-    to {
-      transform: translateX(60%);
-    }
   }
 
   /* One gradient carries the text; no second overlay box. */

@@ -76,6 +76,14 @@
   --warn: var(--color-warn);
   --err: var(--color-err);
   --radius: 12px;
+
+  /* Loading motion. Every looping animation reads one of these, so none can
+     drift fast again. Spinners turn once per --motion-spin; pulses and the
+     skeleton shimmer take a full --motion-pulse / --motion-shimmer cycle. */
+  --motion-spin: 1.2s;
+  --motion-sweep: 2s;
+  --motion-pulse: 2.4s;
+  --motion-shimmer: 2.4s;
   --radius-lg: var(--radius-card);
   --font: var(--font-sans);
   --mono: var(--font-mono);
@@ -151,11 +159,13 @@
   }
 }
 
+/* Reduce motion stops looping animations outright. Shortening them instead
+   made infinite loops spin at 0.01 ms per cycle, an extreme flicker. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
+    animation: none !important;
     transition-duration: 0.01ms !important;
   }
 }

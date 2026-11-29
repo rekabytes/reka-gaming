@@ -155,7 +155,7 @@
     border: 2px solid rgba(255, 255, 255, 0.35);
     border-top-color: #fff;
     border-radius: 50%;
-    animation: steam-spin 0.7s linear infinite;
+    animation: steam-spin var(--motion-spin) linear infinite;
   }
 
   @keyframes steam-spin {

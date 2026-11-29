@@ -5,6 +5,7 @@
   import Field from "../../lib/ui/Field.svelte";
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
   import StatusLine from "../../lib/ui/StatusLine.svelte";
+  import Delayed from "../../lib/ui/Delayed.svelte";
   import { invoke } from "../../lib/ipc.js";
   import { pickFolder } from "../../lib/folderPicker.js";
   import { report, toAppError } from "../../lib/errors.js";
@@ -242,7 +243,7 @@
       <div class="content">
         {#if index === 0}
           {#if depsLoading}
-            <StatusLine tone="wait">Checking this machine…</StatusLine>
+            <Delayed when={depsLoading}><StatusLine tone="wait">Checking this machine…</StatusLine></Delayed>
           {:else if depsError}
             <ErrorNote error={depsError} onRetry={loadDeps} retryLabel="Check again" />
           {:else}
@@ -359,7 +360,7 @@
           {/if}
         {:else if index === 1}
           {#if folderLoading}
-            <StatusLine tone="wait">Looking at your drives…</StatusLine>
+            <Delayed when={folderLoading}><StatusLine tone="wait">Looking at your drives…</StatusLine></Delayed>
           {:else if folderError}
             <ErrorNote error={folderError} onRetry={loadFolders} retryLabel="Look again" />
           {:else}

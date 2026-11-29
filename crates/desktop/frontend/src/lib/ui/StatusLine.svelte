@@ -45,12 +45,13 @@
   }
 
   .wait {
-    animation: pulse 1.4s ease-in-out infinite;
+    animation: pulse var(--motion-pulse) ease-in-out infinite;
   }
 
+  /* A gentle breath, not a blink. */
   @keyframes pulse {
     50% {
-      opacity: 0.35;
+      opacity: 0.6;
     }
   }
 

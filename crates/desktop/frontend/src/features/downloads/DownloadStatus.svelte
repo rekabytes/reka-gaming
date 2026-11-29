@@ -93,7 +93,7 @@
   }
 
   .meter-fill.unknown {
-    animation: sweep 1.6s ease-in-out infinite alternate;
+    animation: sweep var(--motion-sweep) ease-in-out infinite alternate;
   }
 
   .extract-fill {

@@ -5,6 +5,7 @@
   import Icon from "../../lib/ui/Icon.svelte";
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
   import StatusLine from "../../lib/ui/StatusLine.svelte";
+  import Delayed from "../../lib/ui/Delayed.svelte";
   import { invoke } from "../../lib/ipc.js";
   import { report, toAppError } from "../../lib/errors.js";
   import { cardsOf } from "../home/catalogShape.js";
@@ -111,7 +112,7 @@
   </header>
 
   {#if searching && results.length === 0}
-    <StatusLine tone="wait">{browsing ? "Loading the catalog…" : "Searching…"}</StatusLine>
+    <Delayed when={searching}><StatusLine tone="wait">{browsing ? "Loading the catalog…" : "Searching…"}</StatusLine></Delayed>
   {:else if searchError && results.length === 0}
     <ErrorNote error={searchError} onRetry={runSearch} retryLabel="Retry" />
   {:else}
@@ -136,7 +137,7 @@
         {#if more}
           <div class="sentinel" bind:this={sentinel}>
             {#if loadingMore}
-              <StatusLine tone="wait">Loading more…</StatusLine>
+              <Delayed when={loadingMore}><StatusLine tone="wait">Loading more…</StatusLine></Delayed>
             {:else}
               <button class="load-more" type="button" onclick={loadMore}>
                 Load more ({results.length} of {matchTotal})

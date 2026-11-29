@@ -3,6 +3,7 @@
   import Button from "../../lib/ui/Button.svelte";
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
   import StatusLine from "../../lib/ui/StatusLine.svelte";
+  import Delayed from "../../lib/ui/Delayed.svelte";
   import { invoke } from "../../lib/ipc.js";
   import { report, toAppError } from "../../lib/errors.js";
   import { requestCover, coverFor, hasCover, onCovers } from "../../lib/covers.js";
@@ -96,7 +97,7 @@
   </div>
 
   {#if loading}
-    <StatusLine tone="wait">Loading game…</StatusLine>
+    <Delayed when={loading}><StatusLine tone="wait">Loading game…</StatusLine></Delayed>
   {:else if error}
     <ErrorNote {error} onRetry={load} retryLabel="Retry" />
   {:else if detail}

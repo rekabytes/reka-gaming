@@ -1,3 +1,9 @@
+<script module>
+  // The Wine check result, kept while Reka runs so the Account tab does not
+  // check again on every visit.
+  let engineCache = null;
+</script>
+
 <script>
   // Account tab: the Reka Bytes sign-in, then this machine's setup. Library
   // folder, appearance, version, and the one destructive action (reset setup)
@@ -7,6 +13,7 @@
   import Icon from "../../lib/ui/Icon.svelte";
   import Badge from "../../lib/ui/Badge.svelte";
   import StatusLine from "../../lib/ui/StatusLine.svelte";
+  import Delayed from "../../lib/ui/Delayed.svelte";
   import { invoke } from "../../lib/ipc.js";
   import { pickFolder } from "../../lib/folderPicker.js";
   import { report, toAppError } from "../../lib/errors.js";
@@ -24,11 +31,11 @@
   let confirmingReset = $state(false);
 
   // macOS Windows engine: shown only on macOS, with the exact install command.
-  let engine = $state(null);
+  let engine = $state(engineCache);
   $effect(() => {
-    if (platform?.os !== "macos") return;
+    if (platform?.os !== "macos" || engineCache) return;
     invoke("engine_status")
-      .then((e) => (engine = e))
+      .then((e) => (engine = engineCache = e))
       .catch(() => (engine = null));
   });
 
@@ -142,7 +149,7 @@
         <div class="row-body">
           <h2>Reka Bytes account</h2>
           {#if accountLoading}
-            <StatusLine tone="wait">Checking sign-in…</StatusLine>
+            <Delayed when={accountLoading}><StatusLine tone="wait">Checking sign-in…</StatusLine></Delayed>
           {:else if me}
             <p class="value">{me.name || me.email || "Signed in"}</p>
             {#if me.name && me.email}<p class="dim">{me.email}</p>{/if}
@@ -257,7 +264,7 @@
               <p class="value">Wine runs Windows games on this Mac. Install it once:</p>
               <code class="cmd">{engine.installHint}</code>
             {:else}
-              <StatusLine tone="wait">Checking for Wine…</StatusLine>
+              <Delayed when={!engine}><StatusLine tone="wait">Checking for Wine…</StatusLine></Delayed>
             {/if}
           </div>
         </div>

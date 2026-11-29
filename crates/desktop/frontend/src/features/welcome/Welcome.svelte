@@ -5,6 +5,7 @@
   import Badge from "../../lib/ui/Badge.svelte";
   import NumBadge from "../../lib/ui/NumBadge.svelte";
   import StatusLine from "../../lib/ui/StatusLine.svelte";
+  import Delayed from "../../lib/ui/Delayed.svelte";
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
   import { steps } from "./steps.js";
 
@@ -28,7 +29,7 @@
       </div>
 
       {#if loading}
-        <StatusLine tone="wait">Starting the Rust core…</StatusLine>
+        <Delayed when={loading}><StatusLine tone="wait">Starting the Rust core…</StatusLine></Delayed>
       {:else if error}
         <ErrorNote {error} onRetry={onRetry} retryLabel="Retry connection" />
       {:else if status.ready}

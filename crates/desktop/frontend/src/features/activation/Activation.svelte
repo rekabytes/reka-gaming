@@ -6,6 +6,7 @@
   import Button from "../../lib/ui/Button.svelte";
   import Field from "../../lib/ui/Field.svelte";
   import StatusLine from "../../lib/ui/StatusLine.svelte";
+  import Delayed from "../../lib/ui/Delayed.svelte";
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
   import { invoke } from "../../lib/ipc.js";
   import { report, toAppError } from "../../lib/errors.js";
@@ -95,7 +96,7 @@
 
     {#if step === "checking"}
       <h1>Checking your account</h1>
-      <StatusLine tone="wait">Asking the Reka server…</StatusLine>
+      <Delayed when={true}><StatusLine tone="wait">Asking the Reka server…</StatusLine></Delayed>
     {:else if step === "offline"}
       <h1>Reka needs to go online</h1>
       <p class="lede">

@@ -1,8 +1,15 @@
+<script module>
+  // The catalog from the last load, kept while Reka runs so returning to Home
+  // shows it at once instead of loading it again. Reload and Retry refresh it.
+  let cached = null;
+</script>
+
 <script>
   import GameCard from "../../lib/ui/GameCard.svelte";
   import Button from "../../lib/ui/Button.svelte";
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
-  import StatusLine from "../../lib/ui/StatusLine.svelte";
+  import Skeleton from "../../lib/ui/Skeleton.svelte";
+  import Delayed from "../../lib/ui/Delayed.svelte";
   import { invoke } from "../../lib/ipc.js";
   import { report, toAppError } from "../../lib/errors.js";
   import { requestCover, coverFor, hasCover, onCovers } from "../../lib/covers.js";
@@ -11,11 +18,11 @@
 
   let { onOpenGame, onDownloads, onSearch } = $props();
 
-  let loading = $state(true);
+  let loading = $state(!cached);
   let error = $state(null);
-  let total = $state(0);
-  let updated = $state("");
-  let sections = $state([]);
+  let total = $state(cached?.total ?? 0);
+  let updated = $state(cached?.updated ?? "");
+  let sections = $state(cached?.sections ?? []);
 
   let heroIndex = $state(0);
   let heroSrc = $state(null);
@@ -45,6 +52,7 @@
         }
       }
       sections = built;
+      cached = { sections: built, total, updated };
     } catch (thrown) {
       error = report(toAppError(thrown), "catalog");
       sections = [];
@@ -53,8 +61,9 @@
     }
   }
 
+  // Load once per run; later visits reuse the cached catalog.
   $effect(() => {
-    load();
+    if (!cached) load();
   });
 
   let hero = $derived(sections[0]?.games?.[heroIndex] ?? null);
@@ -96,7 +105,22 @@
   </header>
 
   {#if loading}
-    <StatusLine tone="wait">Loading the catalog…</StatusLine>
+    <!-- The page's own shape while the catalog loads: banner, then rows. -->
+    <Delayed when={loading}>
+      <div class="loading" aria-label="Loading the catalog">
+        <Skeleton height="22rem" radius="var(--radius-card)" />
+        {#each [0, 1] as row (row)}
+          <section class="block">
+            <Skeleton width="9rem" height="1.1rem" radius="6px" />
+            <div class="rail mt-3.5">
+              {#each [0, 1, 2, 3, 4, 5] as slot (slot)}
+                <div class="slot"><Skeleton ratio="16 / 9" /></div>
+              {/each}
+            </div>
+          </section>
+        {/each}
+      </div>
+    </Delayed>
   {:else if error}
     <ErrorNote {error} onRetry={load} retryLabel="Retry" />
   {:else if sections.length === 0}
