@@ -61,10 +61,14 @@ impl TestDb {
     async fn drop_db(self) {
         self.state.pool.close().await;
         let mut conn = PgConnection::connect(&self.admin).await.unwrap();
-        sqlx::query(&format!("DROP DATABASE IF EXISTS {}", self.name))
-            .execute(&mut conn)
-            .await
-            .unwrap();
+        // FORCE ends any connection a test left open, so cleanup cannot race it.
+        sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.name
+        ))
+        .execute(&mut conn)
+        .await
+        .unwrap();
     }
 }
 
