@@ -12,8 +12,10 @@
   import { report, toAppError } from "../../lib/errors.js";
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
   import { useTheme } from "../../lib/theme.svelte.js";
+  import { activationText } from "../../lib/activation.js";
 
-  let { status, platform, libraryFolder, onFolderChange, onResetSetup } = $props();
+  let { status, platform, libraryFolder, gate = null, onFolderChange, onAccountChange, onResetSetup } =
+    $props();
   const theme = useTheme();
 
   let error = $state(null);
@@ -80,35 +82,21 @@
   }
 
   // Reka Bytes sign-in. The browser does the sign-in; Rust waits for it and
-  // keeps the tokens. The UI only ever sees the profile.
-  let me = $state(null);
-  let accountLoading = $state(true);
+  // keeps the tokens. The UI only ever sees the profile. App owns the gate and
+  // reloads it through onAccountChange, so the lock follows a sign-out.
+  let me = $derived(gate?.me ?? null);
+  let accountLoading = $derived(gate === null);
   let signingIn = $state(false);
   let accountError = $state(null);
   // Set when Cancel was pressed, so the cancelled result is not shown as a failure.
   let cancelled = false;
 
-  async function loadAccount() {
-    accountError = null;
-    accountLoading = true;
-    try {
-      me = await invoke("account_current");
-    } catch (thrown) {
-      accountError = report(toAppError(thrown), "account-current");
-      me = null;
-    } finally {
-      accountLoading = false;
-    }
-  }
-  $effect(() => {
-    loadAccount();
-  });
-
   async function signIn() {
     accountError = null;
     signingIn = true;
     try {
-      me = await invoke("account_sign_in");
+      await invoke("account_sign_in");
+      await onAccountChange?.();
     } catch (thrown) {
       const shaped = toAppError(thrown);
       // Pressing Cancel is not a failure worth a red note.
@@ -128,7 +116,7 @@
     accountError = null;
     try {
       await invoke("account_sign_out");
-      me = null;
+      await onAccountChange?.();
     } catch (thrown) {
       accountError = report(toAppError(thrown), "account-sign-out");
     }
@@ -158,6 +146,14 @@
           {:else if me}
             <p class="value">{me.name || me.email || "Signed in"}</p>
             {#if me.name && me.email}<p class="dim">{me.email}</p>{/if}
+            {#if me.activation}
+              <StatusLine tone="good">{activationText(me.activation)}</StatusLine>
+            {:else if gate?.required}
+              <p class="dim">Not activated yet.</p>
+            {/if}
+            {#if gate?.offline}
+              <p class="dim">Offline. This is the account Reka saved last.</p>
+            {/if}
           {:else if signingIn}
             <StatusLine tone="wait">Finish signing in in your browser.</StatusLine>
           {:else}

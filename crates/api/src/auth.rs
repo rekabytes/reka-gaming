@@ -118,11 +118,13 @@ pub async fn configuration(State(state): State<AppState>) -> Json<AuthConfig> {
             enabled: true,
             issuer: Some(login.issuer.as_str().to_owned()),
             client_id: Some(login.client_id.as_str().to_owned()),
+            activation_required: state.config.activation_required,
         },
         None => AuthConfig {
             enabled: false,
             issuer: None,
             client_id: None,
+            activation_required: false,
         },
     })
 }
@@ -275,6 +277,20 @@ pub async fn open_session(
         .bind(timestamp)
         .execute(&mut *tx)
         .await?;
+    // An activated account may be signed in on max_devices PCs. A new
+    // sign-in past that ends the devices that were idle longest.
+    if let Some(activation) = crate::keys::activation_for(&mut tx, user).await? {
+        let keep = i64::from(activation.max_devices.max(1)) - 1;
+        sqlx::query(
+            "DELETE FROM device_sessions WHERE id IN (
+               SELECT id FROM device_sessions WHERE user_id = $1
+               ORDER BY last_active DESC, created_at DESC OFFSET $2)",
+        )
+        .bind(user)
+        .bind(keep)
+        .execute(&mut *tx)
+        .await?;
+    }
     sqlx::query(
         "INSERT INTO device_sessions (id,user_id,device_name,access_hash,refresh_hash,access_expires_at,expires_at,created_at,last_active)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)",
@@ -469,15 +485,22 @@ pub async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Ident
 /// `GET /v1/me`
 pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Me>, ApiError> {
     let identity = authenticate(&state, &headers).await?;
+    me_for(&state, &identity).await.map(Json)
+}
+
+/// The account behind `identity`, with its activation.
+pub async fn me_for(state: &AppState, identity: &Identity) -> Result<Me, ApiError> {
+    let mut conn = state.pool.acquire().await?;
     let row = sqlx::query(
         "SELECT u.id, u.name, u.email, u.email_verified, u.picture, s.device_name, u.first_sign_in, u.last_sign_in
          FROM device_sessions s JOIN users u ON u.id = s.user_id WHERE s.id=$1",
     )
     .bind(&identity.device_id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(ApiError::sign_in_required)?;
-    Ok(Json(Me {
+    let activation = crate::keys::activation_for(&mut conn, identity.user_id).await?;
+    Ok(Me {
         id: row.get::<i64, _>(0).to_string(),
         name: row.get(1),
         email: row.get(2),
@@ -486,7 +509,8 @@ pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> Result<Jso
         device_name: row.get(5),
         first_sign_in: row.get(6),
         last_sign_in: row.get(7),
-    }))
+        activation,
+    })
 }
 
 #[cfg(test)]

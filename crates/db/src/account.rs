@@ -12,6 +12,9 @@ pub struct AuthConfig {
     pub issuer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
+    /// When true, the app stays locked until the account redeems a key.
+    #[serde(default)]
+    pub activation_required: bool,
 }
 
 /// `POST /v1/auth/session`: the authorization code from the browser callback,
@@ -55,6 +58,28 @@ pub struct Me {
     /// Unix seconds.
     pub first_sign_in: i64,
     pub last_sign_in: i64,
+    /// Present while the account has a redeemed key that has not expired or
+    /// been revoked.
+    #[serde(default)]
+    pub activation: Option<Activation>,
+}
+
+/// An account's current activation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Activation {
+    pub label: String,
+    /// Unix seconds.
+    pub activated_at: i64,
+    /// Unix seconds. None never expires.
+    pub expires_at: Option<i64>,
+    pub max_devices: i32,
+}
+
+/// `POST /v1/activate`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivateRequest {
+    pub key: String,
 }
 
 /// Every API failure: a stable `code`, what failed and what to do next.
@@ -71,6 +96,14 @@ pub mod codes {
     pub const SIGN_IN_REQUIRED: &str = "sign_in_required";
     /// The access token expired on a live session: refresh and retry.
     pub const SESSION_EXPIRED: &str = "session_expired";
+    /// No key matches what the user typed.
+    pub const KEY_NOT_FOUND: &str = "key_not_found";
+    /// Another account already redeemed the key.
+    pub const KEY_IN_USE: &str = "key_in_use";
+    /// The key was revoked, or its activation ran out.
+    pub const KEY_INACTIVE: &str = "key_inactive";
+    /// Too many wrong keys in a short time.
+    pub const TOO_MANY_ATTEMPTS: &str = "too_many_attempts";
 }
 
 #[cfg(test)]
@@ -83,8 +116,19 @@ mod tests {
             enabled: false,
             issuer: None,
             client_id: None,
+            activation_required: false,
         };
-        assert_eq!(serde_json::to_string(&off).unwrap(), r#"{"enabled":false}"#);
+        assert_eq!(
+            serde_json::to_string(&off).unwrap(),
+            r#"{"enabled":false,"activation_required":false}"#
+        );
+    }
+
+    #[test]
+    fn a_profile_saved_before_activation_existed_still_reads() {
+        let old = r#"{"id":"1","name":null,"email":"a@b.c","email_verified":true,"picture":null,"device_name":"Mac","first_sign_in":1,"last_sign_in":2}"#;
+        let me: Me = serde_json::from_str(old).unwrap();
+        assert!(me.activation.is_none());
     }
 
     #[test]

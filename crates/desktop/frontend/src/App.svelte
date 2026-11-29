@@ -10,6 +10,8 @@
   import Search from "./features/search/Search.svelte";
   import Library from "./features/library/Library.svelte";
   import Account from "./features/account/Account.svelte";
+  import Activation from "./features/activation/Activation.svelte";
+  import { stage } from "./lib/activation.js";
   import BottomNav from "./lib/ui/BottomNav.svelte";
   import { activeTab, showsNavbar, libraryBadge, navCollapsed } from "./lib/ui/tabs.js";
   import { downloads, isActive } from "./features/downloads/jobs.svelte.js";
@@ -125,6 +127,28 @@
     load();
   });
 
+  // Activation. When the server asks for it, the tabs stay behind the
+  // sign-in and key screen. Setup (welcome, onboarding) comes first.
+  let gate = $state(null);
+  let gateChecked = $state(false);
+  async function loadGate() {
+    try {
+      gate = await invoke("account_gate");
+    } catch (thrown) {
+      // Without an answer there is nothing to enforce; the tabs stay usable.
+      report(toAppError(thrown), "activation-gate");
+      gate = { required: false, locked: false, me: null, offline: true, stale: false };
+    } finally {
+      gateChecked = true;
+    }
+  }
+  $effect(() => {
+    loadGate();
+  });
+  let gated = $derived(
+    showsNavbar(screen) && (!gateChecked || stage(gate) !== "open"),
+  );
+
   // The hook owns the document theme, so the webview colour scheme always
   // matches the tokens the components read.
   $effect(() => {
@@ -133,7 +157,9 @@
   });
 </script>
 
-{#if screen === "downloads"}
+{#if gated}
+  <Activation gate={gateChecked ? gate : null} onChange={loadGate} />
+{:else if screen === "downloads"}
   <Downloads onBack={() => (screen = downloadsBack)} />
 {:else if screen === "game" && selected}
   <GameDetail id={selected.id} {libraryFolder}
@@ -145,8 +171,8 @@
 {:else if screen === "library"}
   <Library onOpenGame={openGame} onDownloads={openDownloads} {libraryFolder} />
 {:else if screen === "account"}
-  <Account {status} {platform} {libraryFolder} onFolderChange={saveLibraryFolder}
-    onResetSetup={() => (screen = "onboarding")} />
+  <Account {status} {platform} {libraryFolder} {gate} onFolderChange={saveLibraryFolder}
+    onAccountChange={loadGate} onResetSetup={() => (screen = "onboarding")} />
 {:else if screen === "onboarding"}
   <Onboarding
     {platform}
@@ -166,6 +192,6 @@
 
 <svelte:window onscrollcapture={onAnyScroll} />
 
-{#if showsNavbar(screen)}
+{#if showsNavbar(screen) && !gated}
   <BottomNav active={navActive} badge={navBadge} collapsed={navFolded} onNavigate={goTab} />
 {/if}

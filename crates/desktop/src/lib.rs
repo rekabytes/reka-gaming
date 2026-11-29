@@ -294,10 +294,17 @@ fn account_cancel_sign_in() -> Result<(), Error> {
     Ok(())
 }
 
-/// The signed-in account, or null when signed out.
+/// What to show at launch: the tabs, the sign-in screen or the key screen.
+/// Also the signed-in account for the Account page.
 #[tauri::command]
-async fn account_current() -> Result<Option<reka_backend::account::Me>, Error> {
-    reka_backend::account::current()
+async fn account_gate() -> Result<reka_backend::account::Gate, Error> {
+    Ok(reka_backend::account::gate())
+}
+
+/// Redeem an activation key for the signed-in account.
+#[tauri::command]
+async fn account_activate(key: String) -> Result<reka_backend::account::Me, Error> {
+    reka_backend::account::activate(&key)
 }
 
 #[tauri::command]
@@ -342,7 +349,8 @@ pub fn run() {
             set_folder_exclusion,
             account_sign_in,
             account_cancel_sign_in,
-            account_current,
+            account_gate,
+            account_activate,
             account_sign_out,
             compat_status,
             catalog_page,

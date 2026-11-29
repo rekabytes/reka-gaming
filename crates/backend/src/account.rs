@@ -47,6 +47,9 @@ struct Stored {
     /// Unix seconds when the access token expires.
     expires: i64,
     me: Me,
+    /// Unix seconds when the server last confirmed `me`.
+    #[serde(default)]
+    checked: i64,
 }
 
 fn now() -> i64 {
@@ -486,6 +489,7 @@ pub fn sign_in() -> Result<Me> {
         refresh: session.refresh_token,
         expires: now() + session.expires_in,
         me: me.clone(),
+        checked: now(),
     })?;
     Ok(me)
 }
@@ -520,6 +524,7 @@ fn refresh(api: &str, stored: &Stored) -> Result<Option<Stored>> {
                 refresh: session.refresh_token,
                 expires: now() + session.expires_in,
                 me: stored.me.clone(),
+                checked: stored.checked,
             };
             write(&next)?;
             Ok(Some(next))
@@ -529,12 +534,90 @@ fn refresh(api: &str, stored: &Stored) -> Result<Option<Stored>> {
     }
 }
 
-/// The signed-in account, checked with the server. None when signed out.
-/// When the server cannot be reached, the saved profile is returned so the
-/// Account page still says who is signed in.
-pub fn current() -> Result<Option<Me>> {
+/// How long a saved activation keeps working while the server cannot be
+/// reached. Past this the app asks to go online.
+pub const OFFLINE_GRACE_SECONDS: i64 = 7 * 86400;
+const GATE_FILE: &str = "gate.json";
+
+/// What the app shows at launch. `locked` means the sign-in or key screen
+/// comes before the tabs.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gate {
+    /// The server asks for an activated account.
+    pub required: bool,
+    pub me: Option<Me>,
+    /// The server could not be reached; `me` is the saved copy.
+    pub offline: bool,
+    /// Offline for longer than the grace period.
+    pub stale: bool,
+    pub locked: bool,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct GateCache {
+    required: bool,
+}
+
+/// The server's `activation_required`, remembered so that blocking the server
+/// does not unlock the app.
+fn required() -> (bool, bool) {
+    let path = settings_dir().map(|d| d.join(GATE_FILE));
+    let cached = path
+        .as_ref()
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<GateCache>(&t).ok())
+        .unwrap_or_default();
+    match call("GET", &format!("{}/v1/auth", api_url()), None, None) {
+        Ok((200, text)) => match serde_json::from_str::<AuthConfig>(&text) {
+            Ok(config) => {
+                if config.activation_required != cached.required {
+                    if let Ok(path) = path {
+                        if let Some(dir) = path.parent() {
+                            let _ = std::fs::create_dir_all(dir);
+                        }
+                        let cache = GateCache {
+                            required: config.activation_required,
+                        };
+                        let _ =
+                            std::fs::write(path, serde_json::to_string(&cache).unwrap_or_default());
+                    }
+                }
+                (config.activation_required, true)
+            }
+            Err(_) => (cached.required, false),
+        },
+        _ => (cached.required, false),
+    }
+}
+
+/// Whether `me` holds an activation that has not run out on this clock.
+pub fn is_active(me: &Me, at: i64) -> bool {
+    match &me.activation {
+        None => false,
+        Some(activation) => activation.expires_at.map_or(true, |end| end > at),
+    }
+}
+
+/// Decide the launch screen from what the server and the saved file said.
+fn decide(required: bool, me: Option<Me>, offline: bool, checked: i64, at: i64) -> Gate {
+    let stale = offline && me.is_some() && at - checked > OFFLINE_GRACE_SECONDS;
+    let active = me.as_ref().is_some_and(|m| is_active(m, at));
+    Gate {
+        required,
+        locked: required && (!active || stale),
+        me,
+        offline,
+        stale,
+    }
+}
+
+/// The signed-in account as the server sees it now. The flag is false when
+/// the server could not be reached and the saved copy is returned.
+fn check() -> (Option<Stored>, bool) {
     let Some(mut stored) = read() else {
-        return Ok(None);
+        return (None, true);
     };
     let api = api_url();
     if stored.expires <= now() + 60 {
@@ -542,33 +625,104 @@ pub fn current() -> Result<Option<Me>> {
             Ok(Some(next)) => stored = next,
             Ok(None) => {
                 forget();
-                return Ok(None);
+                return (None, true);
             }
-            Err(_) => return Ok(Some(stored.me)),
+            Err(_) => return (Some(stored), false),
         }
     }
-    match fetch_me(&api, &stored.access) {
-        Ok(Some(me)) => {
-            if me != stored.me {
-                stored.me = me.clone();
-                let _ = write(&stored);
-            }
-            Ok(Some(me))
-        }
+    let fetched = match fetch_me(&api, &stored.access) {
+        // A 401 can be an access token that just expired: refresh once.
         Ok(None) => match refresh(&api, &stored) {
-            // A 401 can be an access token that just expired: refresh once.
-            Ok(Some(next)) => Ok(fetch_me(&api, &next.access)?.or_else(|| {
-                forget();
-                None
-            })),
-            Ok(None) => {
-                forget();
-                Ok(None)
+            Ok(Some(next)) => {
+                stored = next;
+                fetch_me(&api, &stored.access)
             }
-            Err(_) => Ok(Some(stored.me)),
+            Ok(None) => Ok(None),
+            Err(e) => Err(e),
         },
-        Err(_) => Ok(Some(stored.me)),
+        other => other,
+    };
+    match fetched {
+        Ok(Some(me)) => {
+            stored.me = me;
+            stored.checked = now();
+            let _ = write(&stored);
+            (Some(stored), true)
+        }
+        Ok(None) => {
+            forget();
+            (None, true)
+        }
+        Err(_) => (Some(stored), false),
     }
+}
+
+/// What to show at launch: the tabs, the sign-in screen or the key screen.
+pub fn gate() -> Gate {
+    let (required, reached_config) = required();
+    let (stored, reached) = check();
+    let checked = stored.as_ref().map(|s| s.checked).unwrap_or(0);
+    decide(
+        required,
+        stored.map(|s| s.me),
+        !(reached && reached_config),
+        checked,
+        now(),
+    )
+}
+
+/// Redeem an activation key for the signed-in account.
+pub fn activate(key: &str) -> Result<Me> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(Error::new(
+            Code::InvalidInput,
+            "Type the activation key first.",
+        ));
+    }
+    let mut stored = read().ok_or_else(|| {
+        let mut error = Error::new(Code::InvalidInput, "You are signed out.");
+        error.action = "Sign in with Reka Bytes, then enter the key.".into();
+        error
+    })?;
+    let api = api_url();
+    let body = serde_json::json!({ "key": key }).to_string();
+    let signed_out = || {
+        forget();
+        let mut error = Error::new(Code::InvalidInput, "You are signed out.");
+        error.action = "Sign in with Reka Bytes again, then enter the key.".into();
+        error
+    };
+    if stored.expires <= now() + 60 {
+        stored = refresh(&api, &stored)?.ok_or_else(signed_out)?;
+    }
+    let mut attempt = call(
+        "POST",
+        &format!("{api}/v1/activate"),
+        Some(&stored.access),
+        Some(body.clone()),
+    )?;
+    if attempt.0 == 401 {
+        stored = refresh(&api, &stored)?.ok_or_else(signed_out)?;
+        attempt = call(
+            "POST",
+            &format!("{api}/v1/activate"),
+            Some(&stored.access),
+            Some(body),
+        )?;
+    }
+    let (status, text) = attempt;
+    if status == 401 {
+        return Err(signed_out());
+    }
+    if status != 200 {
+        return Err(api_error(status, &text));
+    }
+    let me: Me = parse(&text)?;
+    stored.me = me.clone();
+    stored.checked = now();
+    write(&stored)?;
+    Ok(me)
 }
 
 /// Sign out here at once, then tell the server if it can be reached.
@@ -657,6 +811,52 @@ mod tests {
         let gateway = api_error(502, "<html>bad gateway</html>");
         assert_eq!(gateway.code, Code::Io);
         assert!(!gateway.action.is_empty());
+    }
+
+    fn me(expires_at: Option<Option<i64>>) -> Me {
+        Me {
+            id: "1".into(),
+            name: None,
+            email: Some("a@example.com".into()),
+            email_verified: true,
+            picture: None,
+            device_name: "Mac".into(),
+            first_sign_in: 0,
+            last_sign_in: 0,
+            activation: expires_at.map(|end| reka_db::account::Activation {
+                label: "Test".into(),
+                activated_at: 0,
+                expires_at: end,
+                max_devices: 3,
+            }),
+        }
+    }
+
+    #[test]
+    fn the_gate_stays_open_until_the_server_asks_for_keys() {
+        assert!(!decide(false, None, false, 0, 100).locked);
+        assert!(!decide(false, None, true, 0, 100).locked);
+    }
+
+    #[test]
+    fn the_gate_needs_a_sign_in_and_a_live_activation() {
+        let at = 1_000_000;
+        assert!(decide(true, None, false, at, at).locked);
+        assert!(decide(true, Some(me(None)), false, at, at).locked);
+        assert!(!decide(true, Some(me(Some(None))), false, at, at).locked);
+        assert!(!decide(true, Some(me(Some(Some(at + 10)))), false, at, at).locked);
+        // Expired on this clock, even if the server has not said so yet.
+        assert!(decide(true, Some(me(Some(Some(at - 10)))), true, at, at).locked);
+    }
+
+    #[test]
+    fn offline_use_lasts_seven_days_after_the_last_check() {
+        let at = 10_000_000;
+        let active = || Some(me(Some(None)));
+        let fresh = decide(true, active(), true, at - OFFLINE_GRACE_SECONDS + 60, at);
+        assert!(fresh.offline && !fresh.stale && !fresh.locked);
+        let stale = decide(true, active(), true, at - OFFLINE_GRACE_SECONDS - 60, at);
+        assert!(stale.stale && stale.locked);
     }
 
     #[test]

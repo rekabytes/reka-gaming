@@ -1,12 +1,14 @@
-//! The Reka Gaming API server. Reka Bytes sign-in and user accounts, stored
-//! in Postgres. The desktop app talks to it over HTTPS; it never holds
+//! The Reka Gaming API server. Reka Bytes sign-in, user accounts and
+//! activation keys, stored in Postgres. The desktop app talks to it over HTTPS; it never holds
 //! database credentials.
 //!
 //! Every route is under `/v1` except `/health`.
 
 pub mod auth;
+pub mod cli;
 pub mod config;
 pub mod error;
+pub mod keys;
 
 use axum::http::{header, HeaderValue};
 use axum::routing::{get, post};
@@ -45,6 +47,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/refresh", post(auth::refresh))
         .route("/auth/sign-out", post(auth::sign_out))
         .route("/me", get(auth::me))
+        .route("/activate", post(keys::activate))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),

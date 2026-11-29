@@ -862,3 +862,23 @@ get a token from our own API), then handle 1..N files per link.
   migrations applied, routes answer. The amd64 build has only run in CI.
 - A new GHCR package from an org repo starts private: the server needs
   `docker login ghcr.io` with read:packages, or make the package public.
+
+## Activation keys (2026-11-29)
+
+- The user wants admin-made keys that users redeem to unlock the app, and an
+  easy way to see who used each key. Chosen: commands on the server first
+  (`reka-api keys create|list|show|revoke`), no admin web page yet. The user
+  agreed an admin web page can come later; keys.rs takes a PgPool so it can
+  reuse the same functions.
+- A key belongs to one account (not one PC), with `--devices` PCs (default 3).
+  A sign-in past the limit ends the idlest device session. `--days` counts
+  from redemption. 5 wrong keys per 10 minutes per account.
+- The lock is off unless the server sets REKA_ACTIVATION_REQUIRED=true, so the
+  app is not locked before the `reka-gaming` client is registered. The app
+  caches the flag in gate.json so blocking the server does not unlock it.
+  Offline grace: 7 days after the last successful /v1/me (`Stored.checked`).
+- Shared gate helpers live in `frontend/src/lib/activation.js` because App,
+  Account and the activation feature all use them. A feature never imports
+  another feature's file.
+- Honest limit, told to the user: the app check can be patched out. Keys only
+  protect what the server serves, and downloads do not go through it yet.

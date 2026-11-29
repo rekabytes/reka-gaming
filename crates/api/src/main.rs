@@ -1,7 +1,8 @@
 //! `reka-api`. Env: DATABASE_URL (required), BIND_ADDR (default
 //! 0.0.0.0:50100), REKA_AUTH_ISSUER and REKA_AUTH_CLIENT_ID (sign-in).
 //!
-//! `reka-api healthcheck` asks the running server for `/health` and exits 0
+//! `reka-api keys ...` creates and lists activation keys; run it with no
+//! further arguments for the usage. `reka-api healthcheck` asks the running server for `/health` and exits 0
 //! when it answers. The Docker image uses it, since it has no curl.
 
 use reka_api::config::Config;
@@ -43,7 +44,8 @@ fn healthcheck() -> ! {
 
 #[tokio::main]
 async fn main() {
-    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("healthcheck") {
         healthcheck();
     }
     let config = Config::from_env().unwrap_or_else(|e| fail(e));
@@ -60,6 +62,20 @@ async fn main() {
         .run(&pool)
         .await
         .unwrap_or_else(|e| fail(format!("Could not apply the migrations: {e}")));
+    match args.first().map(String::as_str) {
+        None => {}
+        Some("keys") => match reka_api::cli::keys(&pool, &args[1..]).await {
+            Ok(text) => {
+                println!("{text}");
+                return;
+            }
+            Err(text) => fail(text),
+        },
+        Some(_) => fail(format!(
+            "Run `reka-api` to start the server.\n\n{}",
+            reka_api::cli::USAGE
+        )),
+    }
     if config.login.is_none() {
         eprintln!("REKA_AUTH_ISSUER and REKA_AUTH_CLIENT_ID are not set: sign-in is off.");
     }

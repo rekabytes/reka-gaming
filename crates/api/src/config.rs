@@ -15,6 +15,9 @@ pub struct Config {
     pub database_url: String,
     pub bind_addr: String,
     pub login: Option<Login>,
+    /// `REKA_ACTIVATION_REQUIRED=true` locks the app until the account
+    /// redeems a key. Off by default, so turning it on is a choice.
+    pub activation_required: bool,
 }
 
 impl Config {
@@ -42,10 +45,19 @@ impl Config {
                 return Err("Set both REKA_AUTH_ISSUER and REKA_AUTH_CLIENT_ID, or neither.".into())
             }
         };
+        let activation_required = match value("REKA_ACTIVATION_REQUIRED").as_deref() {
+            None | Some("false") | Some("0") => false,
+            Some("true") | Some("1") => true,
+            Some(_) => return Err("REKA_ACTIVATION_REQUIRED must be true or false.".into()),
+        };
+        if activation_required && login.is_none() {
+            return Err("REKA_ACTIVATION_REQUIRED needs REKA_AUTH_ISSUER and REKA_AUTH_CLIENT_ID, because a key belongs to an account.".into());
+        }
         Ok(Self {
             database_url,
             bind_addr,
             login,
+            activation_required,
         })
     }
 }
@@ -85,5 +97,20 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(full.login.unwrap().client_id.as_str(), "reka-gaming");
+        assert!(!full.activation_required);
+    }
+
+    #[test]
+    fn activation_needs_sign_in_and_a_clear_value() {
+        assert!(config(&[("DATABASE_URL", "x"), ("REKA_ACTIVATION_REQUIRED", "true")]).is_err());
+        assert!(config(&[("DATABASE_URL", "x"), ("REKA_ACTIVATION_REQUIRED", "yes")]).is_err());
+        let on = config(&[
+            ("DATABASE_URL", "x"),
+            ("REKA_AUTH_ISSUER", "https://auth.reka-bytes.my/api/auth"),
+            ("REKA_AUTH_CLIENT_ID", "reka-gaming"),
+            ("REKA_ACTIVATION_REQUIRED", "true"),
+        ])
+        .unwrap();
+        assert!(on.activation_required);
     }
 }

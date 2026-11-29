@@ -41,11 +41,12 @@ Every route except `/health` is under `/v1`. Each failure has the same shape:
 | Route | What it does |
 | --- | --- |
 | `GET /health` | Returns `ok`. |
-| `GET /v1/auth` | Returns `enabled`, plus `issuer` and `client_id` when sign-in is on. |
+| `GET /v1/auth` | Returns `enabled` and `activation_required`, plus `issuer` and `client_id` when sign-in is on. |
 | `POST /v1/auth/session` | Takes `code`, `code_verifier`, `nonce`, `redirect_uri` and `device_name`. Returns `access_token`, `refresh_token`, `token_type` and `expires_in`. |
 | `POST /v1/auth/refresh` | Takes `refresh_token`. Rotates both tokens. |
 | `POST /v1/auth/sign-out` | Takes `refresh_token`, current or already rotated, and ends that device session. |
-| `GET /v1/me` | Needs `Authorization: Bearer <access_token>`. Returns `id`, `name`, `email`, `email_verified`, `picture`, `device_name`, `first_sign_in` and `last_sign_in`. |
+| `GET /v1/me` | Needs `Authorization: Bearer <access_token>`. Returns `id`, `name`, `email`, `email_verified`, `picture`, `device_name`, `first_sign_in`, `last_sign_in` and `activation`, which is null until a key is redeemed. |
+| `POST /v1/activate` | Needs the bearer token. Takes `key`. Redeems it and returns the account. |
 
 A `401` with `session_expired` means the access token expired but the device
 is still signed in: refresh, then send again. A `401` with `sign_in_required`
@@ -58,15 +59,82 @@ treated as a leaked token, and the device is signed out.
 The request and response types live in `crates/db/src/account.rs`. The server
 and the app both use them, so a renamed field fails the build.
 
+## Activation keys
+
+An admin makes keys on the server and gives one to each user. The user signs
+in, types the key, and the app unlocks. The key logic is in
+`crates/api/src/keys.rs`, and the commands are in `crates/api/src/cli.rs`.
+
+The lock is off until the server sets `REKA_ACTIVATION_REQUIRED=true`. That
+setting needs sign-in configured, because a key belongs to an account.
+
+### Making and checking keys
+
+Run these on the server. They use `DATABASE_URL`, so no admin login is needed:
+
+```sh
+docker compose -f compose.production.yaml exec api reka-api keys create --label "Discord giveaway" --count 5 --days 365
+docker compose -f compose.production.yaml exec api reka-api keys list
+docker compose -f compose.production.yaml exec api reka-api keys list active
+docker compose -f compose.production.yaml exec api reka-api keys show 12
+docker compose -f compose.production.yaml exec api reka-api keys revoke 12
+```
+
+- `create` prints each key once, like `REKA-7KQ2-M9XD-4HTP-W3NB`. The database
+  keeps only its SHA-256 hash, so save the printed keys. `--days` is how long
+  an activation lasts after the user redeems the key. Leave it out for no end
+  date. `--devices` sets how many PCs one account may use at once (default 3).
+- `list` shows every key with its status (`unused`, `active`, `expired` or
+  `revoked`), the account that used it, the activation and expiry dates, and
+  the PCs in use. Add a status, part of a label or part of an email to filter.
+- `show` adds the names of the signed-in PCs and when each was last seen.
+- `revoke` stops a key. The account stays signed in but is no longer
+  activated, and the app locks on its next check.
+
+### The rules
+
+- A key belongs to the first account that redeems it. Another account gets
+  "This key is already in use on another account."
+- An account that is already activated keeps its activation, and a second key
+  it types is not used up.
+- After 5 wrong keys in 10 minutes, the account must wait.
+- When an activated account signs in on more PCs than the key allows, the PC
+  that was idle longest is signed out.
+- Typing is forgiving. Case, spaces, dashes and the `REKA` prefix do not
+  matter, and O, I and L read as 0 and 1.
+
+### In the app
+
+At launch the app calls `account_gate`. When the server requires activation,
+setup comes first, then a sign-in screen, then a key screen, then the tabs.
+Account shows the activation and its end date.
+
+The app remembers that the server requires activation, so blocking the server
+does not unlock it. Without the server, a saved activation keeps working for 7
+days after the last successful check. After that the app asks to go online.
+
+The app runs on the user's computer, so a patched copy can skip this check.
+The keys protect only what the server provides. Downloads still come straight
+from the Ascendara index, so they need to move behind the API before the keys
+protect them.
+
+`POST /v1/activate` takes `{"key": "..."}` with `Authorization: Bearer`, and
+returns the account as `GET /v1/me` does. Failures use the codes
+`key_not_found`, `key_in_use`, `key_inactive` and `too_many_attempts`.
+
 ## Tables
 
-`crates/db/migrations/0001_accounts.sql`, applied by the server at startup.
+`crates/db/migrations/`, applied by the server at startup.
 
 - `users`: issuer, subject, name, email, email_verified, picture, and the
   first and last sign-in times. Unique on issuer and subject.
 - `device_sessions`: one row per signed-in copy of the app, with the token
   hashes and expiry times.
 - `used_refresh_tokens`: rotated refresh tokens, for the replay rule.
+- `activation_keys`: one row per key: hash, label, device limit, days, who
+  redeemed it and when, expiry and revocation. From
+  `0002_activation_keys.sql`.
+- `activation_attempts`: wrong keys, for the 5-per-10-minutes limit.
 
 ## Run it locally
 
@@ -143,11 +211,14 @@ Without that variable they are skipped, as they are in CI.
 
 ## Not done yet
 
-- Nobody has signed in end to end against `auth.reka-bytes.my`. The
+- Nobody has signed in or redeemed a key end to end against
+  `auth.reka-bytes.my`. The
   `reka-gaming` client is not registered there yet.
 - The tests do not cover the issuer half (redeeming the code and checking the
   ID token). Rooxcode tests that half with a mock issuer that signs tokens.
 - The server is not deployed, and the release build has no `REKA_API_URL`.
+- There is no admin web page. `keys.rs` takes a database pool, not HTTP
+  types, so a page can call the same functions later.
 - The image is built for linux/amd64 only. An arm64 server needs a
   `linux/arm64` entry in the image job's `platforms`.
 - The Windows browser launch (`rundll32 url.dll,FileProtocolHandler`) has not
