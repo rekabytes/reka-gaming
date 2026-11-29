@@ -1,7 +1,7 @@
-# Run the published reka-api image with its own Postgres.
-#   REKA_VERSION=0.1.2 docker compose -f compose.production.yaml up -d
-# Put the settings in crates/api/.env (see crates/api/.env.example) and the
-# database password in .env next to this file as POSTGRES_PASSWORD.
+# Run the published reka-api and reka-admin images with their own Postgres.
+#   REKA_VERSION=0.1.3 docker compose -f compose.production.yaml up -d
+# Settings: crates/api/.env and crates/admin/.env (see the .env.example files),
+# and the database password in .env next to this file as POSTGRES_PASSWORD.
 name: reka
 
 services:
@@ -30,6 +30,26 @@ services:
       - "127.0.0.1:50100:50100"
     depends_on:
       postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "reka-api", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    restart: unless-stopped
+
+  admin:
+    image: ghcr.io/rekabytes/reka-admin:${REKA_VERSION:?Set REKA_VERSION to the published image version}
+    env_file: ./crates/admin/.env
+    environment:
+      BACKEND_URL: http://api:50100
+      BIND_ADDR: 0.0.0.0:50105
+    # Open https://<your admin domain>/login?key=<ADMIN_URL_KEY> through a TLS proxy.
+    ports:
+      - "127.0.0.1:50105:50105"
+    depends_on:
+      api:
         condition: service_healthy
     restart: unless-stopped
 

@@ -1,0 +1,20 @@
+[package]
+name = "reka-admin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Reka Gaming admin console: keyed login page and same-origin proxy to reka-api"
+
+[dependencies]
+reka-db = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+axum = "0.8.9"
+tokio = { version = "1.52", features = ["macros", "rt-multi-thread", "signal"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+tower-http = { version = "0.6", features = ["fs", "set-header"] }
+sha2 = "0.10.9"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

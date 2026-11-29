@@ -14,7 +14,7 @@ tokio = { version = "1.52", features = ["macros", "rt-multi-thread", "signal"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "macros", "migrate"] }
 openidconnect = { version = "4.0.1", default-features = false, features = ["reqwest", "rustls-tls"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
-tower-http = { version = "0.6", features = ["set-header"] }
+tower-http = { version = "0.6", features = ["set-header", "limit"] }
 base64 = "0.22.1"
 hex = "0.4.3"
 rand = "0.8"

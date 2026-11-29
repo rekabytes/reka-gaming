@@ -1,0 +1,20 @@
+{
+  "name": "reka-admin-frontend",
+  "private": true,
+  "type": "module",
+  "description": "The admin console pages. Svelte plus Tailwind, built into dist/ and served by reka-admin.",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "svelte": "5.59.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "esbuild": "0.28.2",
+    "esbuild-svelte": "0.9.5",
+    "tailwindcss": "4.3.5"
+  }
+}

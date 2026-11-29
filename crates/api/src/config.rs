@@ -10,6 +10,22 @@ pub struct Login {
     pub client_id: ClientId,
 }
 
+/// The admin console's credentials. Present only when all four ADMIN_*
+/// settings are set with valid lengths; otherwise every admin route is 404.
+#[derive(Clone)]
+pub struct AdminCredentials {
+    pub username: String,
+    pub password: String,
+    pub token_secret: String,
+    pub url_key: String,
+}
+
+impl std::fmt::Debug for AdminCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AdminCredentials { .. }")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub database_url: String,
@@ -18,6 +34,9 @@ pub struct Config {
     /// `REKA_ACTIVATION_REQUIRED=true` locks the app until the account
     /// redeems a key. Off by default, so turning it on is a choice.
     pub activation_required: bool,
+    /// `ENV=production` enforces strong admin values. Default development.
+    pub production: bool,
+    pub admin: Option<AdminCredentials>,
 }
 
 impl Config {
@@ -53,11 +72,45 @@ impl Config {
         if activation_required && login.is_none() {
             return Err("REKA_ACTIVATION_REQUIRED needs REKA_AUTH_ISSUER and REKA_AUTH_CLIENT_ID, because a key belongs to an account.".into());
         }
+        let production = match value("ENV").as_deref() {
+            None | Some("development") => false,
+            Some("production") => true,
+            Some(_) => return Err("ENV must be development or production.".into()),
+        };
+        // Admin values are used as typed: a password may start with a space.
+        let raw = |key: &str| get(key).unwrap_or_default();
+        let (username, password, token_secret, url_key) = (
+            raw("ADMIN_USERNAME"),
+            raw("ADMIN_PASSWORD"),
+            raw("ADMIN_TOKEN_SECRET"),
+            raw("ADMIN_URL_KEY"),
+        );
+        let minimums = [
+            (&username, 1),
+            (&password, if production { 8 } else { 1 }),
+            (&token_secret, if production { 32 } else { 1 }),
+            (&url_key, if production { 16 } else { 1 }),
+        ];
+        let configured = minimums.iter().all(|(v, min)| v.len() >= *min);
+        if !configured && minimums.iter().any(|(v, _)| !v.is_empty()) {
+            eprintln!(
+                "Admin console disabled: set all four ADMIN_* settings with valid lengths \
+                 (production: password 8+, token secret 32+, URL key 16+)."
+            );
+        }
+        let admin = configured.then_some(AdminCredentials {
+            username,
+            password,
+            token_secret,
+            url_key,
+        });
         Ok(Self {
             database_url,
             bind_addr,
             login,
             activation_required,
+            production,
+            admin,
         })
     }
 }
@@ -98,6 +151,35 @@ mod tests {
         .unwrap();
         assert_eq!(full.login.unwrap().client_id.as_str(), "reka-gaming");
         assert!(!full.activation_required);
+    }
+
+    #[test]
+    fn admin_needs_all_four_values_and_strong_ones_in_production() {
+        let base = [("DATABASE_URL", "x")];
+        assert!(config(&base).unwrap().admin.is_none());
+        let partial = [("DATABASE_URL", "x"), ("ADMIN_USERNAME", "root")];
+        assert!(config(&partial).unwrap().admin.is_none());
+        let weak = [
+            ("DATABASE_URL", "x"),
+            ("ENV", "production"),
+            ("ADMIN_USERNAME", "root"),
+            ("ADMIN_PASSWORD", "short"),
+            ("ADMIN_TOKEN_SECRET", "s"),
+            ("ADMIN_URL_KEY", "k"),
+        ];
+        assert!(config(&weak).unwrap().admin.is_none());
+        let strong = [
+            ("DATABASE_URL", "x"),
+            ("ENV", "production"),
+            ("ADMIN_USERNAME", "root"),
+            ("ADMIN_PASSWORD", "long enough"),
+            ("ADMIN_TOKEN_SECRET", "0123456789abcdef0123456789abcdef"),
+            ("ADMIN_URL_KEY", "0123456789abcdef"),
+        ];
+        let admin = config(&strong).unwrap().admin.unwrap();
+        assert_eq!(admin.username, "root");
+        assert_eq!(format!("{admin:?}"), "AdminCredentials { .. }");
+        assert!(config(&[("DATABASE_URL", "x"), ("ENV", "staging")]).is_err());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! library schema below has no driver attached yet.
 
 pub mod account;
+pub mod admin_token;
 
 use serde::{Deserialize, Serialize};
 

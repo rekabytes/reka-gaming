@@ -866,10 +866,22 @@ get a token from our own API), then handle 1..N files per link.
 ## Activation keys (2026-11-29)
 
 - The user wants admin-made keys that users redeem to unlock the app, and an
-  easy way to see who used each key. Chosen: commands on the server first
-  (`reka-api keys create|list|show|revoke`), no admin web page yet. The user
-  agreed an admin web page can come later; keys.rs takes a PgPool so it can
-  reuse the same functions.
+  ADMIN WEB APP to create keys and see who uses them. Correction 2026-11-29:
+  an earlier session read "ya i want to easily create key and check who use
+  it" as agreement to a command-line-only admin. It was a request for the web
+  app; the user had to repeat it. When a reply to "do we need X?" asks for
+  what X provides, build X. The `reka-api keys` commands stay as a fallback.
+- The admin must copy ROOXCODE's operator auth, not Reka Bytes sign-in (a
+  session started on Reka Bytes OIDC for admin and the user stopped it).
+  Rooxcode (`docs/admin-api.md`, `docs/environment.md`,
+  `packages/backend/src/api/operator_auth.rs`): ADMIN_USERNAME, ADMIN_PASSWORD,
+  ADMIN_TOKEN_SECRET, ADMIN_URL_KEY all set or admin returns 404; login page
+  only at /login?key=<ADMIN_URL_KEY>; backend checks the password and issues
+  an 8-hour HS256 token; sessions in Postgres for sign-out revocation; login
+  rate limit; HttpOnly cookie; Origin check on writes; audit log. Rooxcode's
+  admin is a separate Next.js service proxying /api/admin/v1/* to the backend.
+  Before designing anything that has a Rooxcode or Hibiscus counterpart, read
+  that counterpart first.
 - A key belongs to one account (not one PC), with `--devices` PCs (default 3).
   A sign-in past the limit ends the idlest device session. `--days` counts
   from redemption. 5 wrong keys per 10 minutes per account.
@@ -882,3 +894,23 @@ get a token from our own API), then handle 1..N files per link.
   another feature's file.
 - Honest limit, told to the user: the app check can be patched out. Keys only
   protect what the server serves, and downloads do not go through it yet.
+
+## Admin console built (2026-11-29)
+
+- `crates/admin` (reka-admin) is the Rooxcode-style admin: a Rust axum server
+  in place of Rooxcode's Next.js admin, serving Svelte pages from
+  `frontend/dist` and forwarding an allow-list of `/api/admin/v1/*` to
+  reka-api with the token from an HttpOnly cookie. Port 50105.
+- reka-api has `/admin/v1/{session,overview,keys,keys/{id},keys/{id}/revoke,users,audit}`
+  behind ADMIN_USERNAME/PASSWORD/TOKEN_SECRET/URL_KEY (all four or 404),
+  ENV=production length rules, 5 logins a minute, `admin_sessions` and `audit`
+  tables (migration 0003). The token code is `reka_db::admin_token`, shared by
+  both crates.
+- release.yml image job is a matrix: ghcr.io/rekabytes/reka-{api,admin}.
+  compose.production.yaml runs postgres + api + admin. Self-hosting guide is
+  `docs/self-hosting.md`. The user hosts on a home server and imports images
+  themselves; they pick the API domain themselves.
+- Verified: cargo tests on Postgres, a curl end-to-end run, and the compose
+  stack with locally built arm64 images. The amd64 images only build in CI.
+- Gotcha: `npm install` in a new frontend folder must run for real (not a
+  copied node_modules) so package-lock.json exists for `npm ci` in Docker.

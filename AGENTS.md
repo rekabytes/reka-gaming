@@ -36,17 +36,19 @@ commands, or config keys. Those must stay accurate, not pleasant.
 
 ## Layout
 
-One Cargo workspace. Four crates under `crates/`. No pnpm, no JS workspace.
+One Cargo workspace. Five crates under `crates/`. No pnpm, no JS workspace.
 
 | Path | Crate | Purpose |
 | --- | --- | --- |
 | `crates/desktop` | `reka-desktop` | Tauri 2 shell. Rust in `src/`, Svelte frontend in `frontend/`. |
 | `crates/backend` | `reka-backend` | Rust backend logic, called in-process by the desktop app. |
 | `crates/db` | `reka-db` | Account types shared by the API and the app, and the SQL migrations. No driver. |
-| `crates/api` | `reka-api` | The API server: Reka Bytes sign-in and user accounts in Postgres. See `docs/accounts.md`. |
+| `crates/api` | `reka-api` | The API server: Reka Bytes sign-in, accounts, activation keys and the admin API, in Postgres. See `docs/accounts.md`. |
+| `crates/admin` | `reka-admin` | The admin console: Svelte pages in `frontend/` and a server that forwards `/api/admin/v1` to reka-api. Follows Rooxcode's operator console. See `docs/self-hosting.md`. |
 
 Dependencies flow one way: `desktop` depends on `backend`, `backend` depends on
-`db`, and `api` depends on `db`. Nothing depends on `desktop` or `api`. The
+`db`, and `api` and `admin` depend on `db`. Nothing depends on `desktop`, `api`
+or `admin`; `admin` reaches `api` over HTTP. The
 desktop app reaches the API over HTTP, never as a crate, and `db` stays free of
 sqlx so the app does not ship a database driver. Do not add a cycle to save a line.
 
@@ -55,9 +57,10 @@ The frontend is Svelte 5 in plain `.js`, not TypeScript. It talks to Rust throug
 bridge. There is no `@tauri-apps/api` dependency.
 
 Node is still required for one reason: Svelte's compiler is a Node program. So
-`crates/desktop/frontend/` holds its own small `package.json` with `svelte`,
-`esbuild` and `esbuild-svelte`, and nothing else. No Vite, no TypeScript, no
-svelte-check, no root JS package.
+`crates/desktop/frontend/` and `crates/admin/frontend/` each hold their own
+small `package.json` with the same five pinned packages, and nothing else. No
+Vite, no TypeScript, no svelte-check, no root JS package. The admin copies the
+desktop tokens into its own `app.css`; change both together.
 
 ## Project structure
 

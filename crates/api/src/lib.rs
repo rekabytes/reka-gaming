@@ -4,6 +4,7 @@
 //!
 //! Every route is under `/v1` except `/health`.
 
+pub mod admin;
 pub mod auth;
 pub mod cli;
 pub mod config;
@@ -15,7 +16,7 @@ use axum::routing::{get, post};
 use axum::Router;
 use config::Config;
 use sqlx::PgPool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
 use tower_http::set_header::SetResponseHeaderLayer;
 
@@ -28,6 +29,8 @@ pub struct AppState {
     pub config: Arc<Config>,
     /// Caps sign-ins redeeming a code with the issuer at once.
     pub sign_in_slots: Arc<Semaphore>,
+    /// Admin logins this minute: (minute, count). At most 5 a minute.
+    pub login_gate: Arc<Mutex<(i64, u32)>>,
 }
 
 impl AppState {
@@ -36,6 +39,7 @@ impl AppState {
             pool,
             config: Arc::new(config),
             sign_in_slots: Arc::new(Semaphore::new(16)),
+            login_gate: Arc::new(Mutex::new((0, 0))),
         }
     }
 }
@@ -52,8 +56,13 @@ pub fn router(state: AppState) -> Router {
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),
         ));
+    let admin = admin::routes(state.clone()).layer(SetResponseHeaderLayer::overriding(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    ));
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .nest("/v1", v1)
+        .merge(admin)
         .with_state(state)
 }

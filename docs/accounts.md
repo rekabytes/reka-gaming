@@ -70,7 +70,14 @@ setting needs sign-in configured, because a key belongs to an account.
 
 ### Making and checking keys
 
-Run these on the server. They use `DATABASE_URL`, so no admin login is needed:
+Use the admin console. `docs/self-hosting.md` covers setting it up. It
+follows Rooxcode's operator console: open `/login?key=<ADMIN_URL_KEY>` on the
+admin domain and sign in with `ADMIN_USERNAME` and `ADMIN_PASSWORD`. The
+console lists keys and who used them, creates keys, revokes them, lists users
+and shows an audit log.
+
+The same actions also work as commands inside the api container. They use
+`DATABASE_URL`, so they need no admin login:
 
 ```sh
 docker compose -f compose.production.yaml exec api reka-api keys create --label "Discord giveaway" --count 5 --days 365
@@ -156,6 +163,9 @@ run time overrides it.
 
 ## Host it on your own server
 
+`docs/self-hosting.md` has the full setup with the admin console. The short
+version for the API alone follows.
+
 Each release tag builds the image and pushes it to GHCR as
 `ghcr.io/rekabytes/reka-api`, tagged `X.Y.Z`, `X.Y` and `latest`. The image is
 linux/amd64, runs as an unprivileged user, listens on 50100, and checks itself
@@ -217,8 +227,6 @@ Without that variable they are skipped, as they are in CI.
 - The tests do not cover the issuer half (redeeming the code and checking the
   ID token). Rooxcode tests that half with a mock issuer that signs tokens.
 - The server is not deployed, and the release build has no `REKA_API_URL`.
-- There is no admin web page. `keys.rs` takes a database pool, not HTTP
-  types, so a page can call the same functions later.
 - The image is built for linux/amd64 only. An arm64 server needs a
   `linux/arm64` entry in the image job's `platforms`.
 - The Windows browser launch (`rundll32 url.dll,FileProtocolHandler`) has not
