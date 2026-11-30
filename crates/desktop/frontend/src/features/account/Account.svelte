@@ -21,6 +21,7 @@
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
   import { useTheme } from "../../lib/theme.svelte.js";
   import { activationText } from "../../lib/activation.js";
+  import { loadExcluded, covers, normalizePath, exclude, removeExclusion, checkExclusion } from "../../lib/exclusion.js";
 
   let { status, platform, libraryFolder, gate = null, onFolderChange, onAccountChange, onResetSetup } =
     $props();
@@ -64,30 +65,39 @@
       .catch(() => (freeBytes = null));
   });
 
-  // Windows Defender exclusion for the library folder. Windows hides the
-  // exclusion list from normal processes, so Reka remembers which folder it
-  // excluded rather than asking Windows.
-  const EXCLUDED_KEY = "reka.excludedFolder";
-  let excludedFolder = $state(localStorage.getItem(EXCLUDED_KEY) ?? "");
+  // Windows Defender exclusion for the library folder. lib/exclusion.js
+  // remembers it, because Windows shows the list only to an administrator.
+  let excludedFolder = $state(loadExcluded());
   let excluding = $state(false);
   let exclusionError = $state(null);
-  let excluded = $derived(Boolean(libraryFolder) && excludedFolder === libraryFolder);
+  // Set after a check that found nothing, so the user knows it ran.
+  let checkedNone = $state(false);
+  let excluded = $derived(covers(excludedFolder, libraryFolder));
+  // The exclusion is on a folder above the library, which the user made in
+  // Windows Security. Reka leaves that one for them to manage.
+  let excludedAbove = $derived(excluded && normalizePath(excludedFolder) !== normalizePath(libraryFolder));
 
-  async function setExclusion(exclude) {
-    const folder = exclude ? libraryFolder : excludedFolder;
+  async function runExclusion(work) {
     exclusionError = null;
+    checkedNone = false;
     excluding = true;
     try {
-      await invoke("set_folder_exclusion", { folder, exclude });
-      excludedFolder = exclude ? folder : "";
-      if (excludedFolder) localStorage.setItem(EXCLUDED_KEY, excludedFolder);
-      else localStorage.removeItem(EXCLUDED_KEY);
+      await work();
     } catch (thrown) {
       exclusionError = report(toAppError(thrown), "account-exclusion");
     } finally {
       excluding = false;
     }
   }
+
+  const addExclusion = () => runExclusion(async () => (excludedFolder = await exclude(libraryFolder)));
+  const dropExclusion = () => runExclusion(async () => (excludedFolder = await removeExclusion(excludedFolder)));
+  const lookUpExclusion = () =>
+    runExclusion(async () => {
+      const found = await checkExclusion(libraryFolder);
+      if (found) excludedFolder = found;
+      else checkedNone = true;
+    });
 
   // Reka Bytes sign-in. The browser does the sign-in; Rust waits for it and
   // keeps the tokens. The UI only ever sees the profile. App owns the gate and
@@ -213,7 +223,10 @@
           <span class="row-ico" aria-hidden="true"><Icon name="folder" size={18} /></span>
           <div class="row-body">
             <h2>Antivirus exclusion</h2>
-            {#if excluded}
+            {#if excludedAbove}
+              <StatusLine tone="good">Windows Security skips {excludedFolder}, which holds the library folder.</StatusLine>
+              <p class="dim">You added this one in Windows Security, so change it there.</p>
+            {:else if excluded}
               <StatusLine tone="good">Windows Security skips the library folder.</StatusLine>
             {:else}
               <p class="value">
@@ -224,20 +237,34 @@
             {#if excludedFolder && !excluded}
               <p class="dim">The exclusion is still on {excludedFolder}, your previous folder.</p>
             {/if}
-            <p class="dim">Windows asks for administrator approval each time.</p>
+            {#if checkedNone}
+              <p class="dim">Windows Security has no exclusion for this folder yet.</p>
+            {:else if !excludedFolder}
+              <p class="dim">Already added it in Windows Security? Check reads the list once.</p>
+            {/if}
+            {#if !excludedAbove}
+              <p class="dim">Windows asks for administrator approval each time.</p>
+            {/if}
           </div>
-          {#if excluded}
-            <Button variant="ghost" disabled={excluding} onclick={() => setExclusion(false)}>
+          {#if excludedAbove}
+            <!-- The user's own exclusion. Nothing for Reka to do. -->
+          {:else if excluded}
+            <Button variant="ghost" disabled={excluding} onclick={dropExclusion}>
               {excluding ? "Waiting…" : "Remove"}
             </Button>
           {:else if excludedFolder}
-            <Button variant="ghost" disabled={excluding} onclick={() => setExclusion(false)}>
+            <Button variant="ghost" disabled={excluding} onclick={dropExclusion}>
               {excluding ? "Waiting…" : "Remove old"}
             </Button>
           {:else}
-            <Button variant="ghost" disabled={excluding || !libraryFolder} onclick={() => setExclusion(true)}>
-              {excluding ? "Waiting…" : "Exclude"}
-            </Button>
+            <div class="flex shrink-0 gap-2">
+              <Button variant="ghost" disabled={excluding || !libraryFolder} onclick={lookUpExclusion}>
+                Check
+              </Button>
+              <Button variant="ghost" disabled={excluding || !libraryFolder} onclick={addExclusion}>
+                {excluding ? "Waiting…" : "Exclude"}
+              </Button>
+            </div>
           {/if}
         </div>
         {#if exclusionError}<ErrorNote error={exclusionError} />{/if}

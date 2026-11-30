@@ -10,7 +10,8 @@
   import { pickFolder } from "../../lib/folderPicker.js";
   import { report, toAppError } from "../../lib/errors.js";
   import { bytes, GB } from "../../lib/format.js";
-  import { steps, depChoice, validateStep, describeDeps } from "./steps.js";
+  import { loadExcluded, covers, normalizePath, exclude, checkExclusion } from "../../lib/exclusion.js";
+  import { stepsFor, depChoice, validateStep, describeDeps, describeExclusion } from "./steps.js";
 
   let { platform, onBack, onDone } = $props();
 
@@ -38,8 +39,11 @@
   let folderError = $state(null);
   let picking = $state(false);
 
-  const total = steps.length;
-  const last = total - 1;
+  // Windows adds the antivirus step, so steps are found by key, not position.
+  let steps = $derived(stepsFor(platform?.os));
+  let total = $derived(steps.length);
+  let last = $derived(total - 1);
+  let key = $derived(steps[index]?.key ?? "review");
   let atLast = $derived(index === last);
   let usingCustom = $derived(folder === "__custom__");
   let effectiveFolder = $derived(usingCustom ? custom : folder);
@@ -47,10 +51,42 @@
   let missingRequired = $derived(missing.filter((d) => d.required));
 
   let hint = $derived.by(() => {
-    if (index === 0) return "Reka checks what is already on this machine.";
-    if (index === 1) return "Games install here. You can move it later.";
-    return "Nothing is written until you finish.";
+    if (key === "deps") return "Reka checks what is already on this machine.";
+    if (key === "folder") return "Games install here. You can move it later.";
+    if (key === "antivirus") return "Optional. You can do this later in Account.";
+    return "Nothing else is written until you finish.";
   });
+
+  // Antivirus step, Windows only. lib/exclusion.js remembers the result, so
+  // Account shows the same state afterwards.
+  let excludedFolder = $state(loadExcluded());
+  let excluding = $state(false);
+  let exclusionError = $state(null);
+  let checkedNone = $state(false);
+  let excluded = $derived(covers(excludedFolder, effectiveFolder));
+  let excludedAbove = $derived(excluded && normalizePath(excludedFolder) !== normalizePath(effectiveFolder));
+
+  async function runExclusion(work) {
+    exclusionError = null;
+    checkedNone = false;
+    excluding = true;
+    try {
+      await work();
+    } catch (thrown) {
+      exclusionError = report(toAppError(thrown), "onboarding-exclusion");
+    } finally {
+      excluding = false;
+    }
+  }
+
+  // Excluding creates the library folder when it does not exist yet.
+  const addExclusion = () => runExclusion(async () => (excludedFolder = await exclude(effectiveFolder)));
+  const lookUpExclusion = () =>
+    runExclusion(async () => {
+      const found = await checkExclusion(effectiveFolder);
+      if (found) excludedFolder = found;
+      else checkedNone = true;
+    });
 
   async function loadDeps() {
     depsLoading = true;
@@ -120,7 +156,7 @@
   async function next() {
     error = null;
 
-    if (index === 1 && usingCustom) {
+    if (key === "folder" && usingCustom) {
       try {
         const checked = await invoke("check_folder", { path: custom });
         if (!locations.some((l) => l.path === checked.path)) {
@@ -134,7 +170,7 @@
       }
     }
 
-    const problem = validateStep(index, { deps: choice, folder: effectiveFolder });
+    const problem = validateStep(key, { deps: choice, folder: effectiveFolder });
     if (problem) {
       error = report(problem, "onboarding");
       return;
@@ -142,7 +178,7 @@
 
     // Agreeing means installing. Run it here so the user sees the result before
     // moving on, and never advance past a run that has not finished.
-    if (index === 0 && choice === depChoice.agree && outcomes.length === 0) {
+    if (key === "deps" && choice === depChoice.agree && outcomes.length === 0) {
       await runInstall();
       return;
     }
@@ -241,7 +277,7 @@
     <!-- Panel: the only part that changes between steps. -->
     <section class="panel">
       <div class="content">
-        {#if index === 0}
+        {#if key === "deps"}
           {#if depsLoading}
             <Delayed when={depsLoading}><StatusLine tone="wait">Checking this machine…</StatusLine></Delayed>
           {:else if depsError}
@@ -358,7 +394,7 @@
               </p>
             {/if}
           {/if}
-        {:else if index === 1}
+        {:else if key === "folder"}
           {#if folderLoading}
             <Delayed when={folderLoading}><StatusLine tone="wait">Looking at your drives…</StatusLine></Delayed>
           {:else if folderError}
@@ -390,6 +426,44 @@
               </Button>
             </div>
           {/if}
+        {:else if key === "antivirus"}
+          <header class="head">
+            <h2>Antivirus exclusion</h2>
+            <span class="tag">Optional</span>
+          </header>
+          <p class="note">
+            Windows Security sometimes flags game files by mistake and deletes them during a
+            download. Excluding the library folder stops that.
+          </p>
+          <p class="chosen">{effectiveFolder}</p>
+
+          {#if excluded}
+            <StatusLine tone="good">
+              {#if excludedAbove}
+                Windows Security skips {excludedFolder}, which holds this folder.
+              {:else}
+                Windows Security skips this folder.
+              {/if}
+            </StatusLine>
+          {:else}
+            {#if excluding}
+              <StatusLine tone="wait">Waiting for Windows to ask for administrator approval…</StatusLine>
+            {:else if checkedNone}
+              <p class="note">Windows Security has no exclusion for this folder yet.</p>
+            {:else}
+              <p class="note">
+                Windows asks for administrator approval. Excluding creates the folder if it does
+                not exist yet. Already added it in Windows Security? Check reads the list once.
+              </p>
+            {/if}
+            <div class="flex gap-2">
+              <Button onclick={addExclusion} disabled={excluding}>
+                {excluding ? "Waiting…" : "Exclude"}
+              </Button>
+              <Button variant="ghost" onclick={lookUpExclusion} disabled={excluding}>Check</Button>
+            </div>
+          {/if}
+          <ErrorNote error={exclusionError} />
         {:else}
           <header class="head">
             <h2>Ready to finish</h2>
@@ -403,6 +477,12 @@
               <dt>Library folder</dt>
               <dd class="mono">{effectiveFolder}</dd>
             </div>
+            {#if steps.some((s) => s.key === "antivirus")}
+              <div class="row">
+                <dt>Antivirus</dt>
+                <dd>{describeExclusion(excludedFolder, effectiveFolder)}</dd>
+              </div>
+            {/if}
             <div class="row">
               <dt>Platform</dt>
               <dd>{platform.label || "This machine"}{#if platform.arch}&nbsp;({platform.arch}){/if}</dd>
@@ -425,10 +505,10 @@
         {#if atLast}
           <Button onclick={finish}>Finish</Button>
         {:else}
-          <Button onclick={next} disabled={picking || installing}>
+          <Button onclick={next} disabled={picking || installing || excluding}>
             {#if installing}
               Installing…
-            {:else if index === 0 && choice === depChoice.agree && outcomes.length === 0}
+            {:else if key === "deps" && choice === depChoice.agree && outcomes.length === 0}
               Install and continue
             {:else}
               Continue

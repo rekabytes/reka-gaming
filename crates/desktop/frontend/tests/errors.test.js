@@ -13,7 +13,7 @@ import {
   recentErrors,
   clearErrors,
 } from "../src/lib/errors.js";
-import { validateStep, depChoice, describeDeps } from "../src/features/onboarding/steps.js";
+import { validateStep, depChoice, describeDeps, stepsFor } from "../src/features/onboarding/steps.js";
 
 test("every code has a default action", () => {
   for (const code of Object.values(Code)) {
@@ -95,46 +95,46 @@ test("the log is bounded so a repeating failure cannot grow forever", () => {
 });
 
 test("deps step refuses an unmade choice", () => {
-  const err = validateStep(0, { deps: "", folder: "" });
+  const err = validateStep("deps", { deps: "", folder: "" });
   assert.equal(err.code, Code.invalidInput);
   assert.match(err.action, /Install or Skip/);
 });
 
 test("deps step accepts agree", () => {
-  assert.equal(validateStep(0, { deps: depChoice.agree, folder: "" }), null);
+  assert.equal(validateStep("deps", { deps: depChoice.agree, folder: "" }), null);
 });
 
 test("deps step accepts skip", () => {
-  assert.equal(validateStep(0, { deps: depChoice.skip, folder: "" }), null);
+  assert.equal(validateStep("deps", { deps: depChoice.skip, folder: "" }), null);
 });
 
 test("deps step refuses an unknown value", () => {
-  const err = validateStep(0, { deps: "maybe", folder: "" });
+  const err = validateStep("deps", { deps: "maybe", folder: "" });
   assert.equal(err.code, Code.invalidInput);
 });
 
 test("folder step refuses an empty path", () => {
-  const err = validateStep(1, { deps: depChoice.agree, folder: "   " });
+  const err = validateStep("folder", { deps: depChoice.agree, folder: "   " });
   assert.equal(err.code, Code.invalidInput);
   assert.match(err.action, /browse/i);
 });
 
 test("folder step accepts a macOS path", () => {
   assert.equal(
-    validateStep(1, { deps: depChoice.agree, folder: "/Users/me/Games/Reka" }),
+    validateStep("folder", { deps: depChoice.agree, folder: "/Users/me/Games/Reka" }),
     null,
   );
 });
 
 test("folder step accepts a Windows drive path", () => {
   assert.equal(
-    validateStep(1, { deps: depChoice.skip, folder: "C:\\Games\\Reka" }),
+    validateStep("folder", { deps: depChoice.skip, folder: "C:\\Games\\Reka" }),
     null,
   );
 });
 
 test("review step has nothing to validate", () => {
-  assert.equal(validateStep(2, { deps: "", folder: "" }), null);
+  assert.equal(validateStep("review", { deps: "", folder: "" }), null);
 });
 
 test("describeDeps names each decision", () => {

@@ -324,6 +324,15 @@ async fn set_folder_exclusion(folder: String, exclude: bool) -> Result<(), Error
     reka_backend::defender::set_exclusion(&folder, exclude)
 }
 
+/// Is the library folder already excluded, for example by the user in Windows
+/// Security? Returns the exclusion that covers it, or `None`.
+///
+/// `async` because reading the list waits on the UAC prompt.
+#[tauri::command]
+async fn check_folder_exclusion(folder: String) -> Result<Option<String>, Error> {
+    reka_backend::defender::check_exclusion(&folder)
+}
+
 /// Sign in with Reka Bytes in the browser. Waits for the browser to come
 /// back, so it is `async`.
 #[tauri::command]
@@ -405,6 +414,7 @@ pub fn run() {
             install_dependencies,
             install_one,
             set_folder_exclusion,
+            check_folder_exclusion,
             account_sign_in,
             account_cancel_sign_in,
             account_gate,

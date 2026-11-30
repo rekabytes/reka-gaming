@@ -1,4 +1,4 @@
-//! Add or remove the library folder as a Windows Defender exclusion.
+//! Add, remove or look up the library folder as a Windows Defender exclusion.
 //!
 //! Cracked and repacked games often trip a false positive, and Defender then
 //! deletes or locks a file in the middle of a download or an extraction. An
@@ -17,7 +17,9 @@
 //!    reads that file to confirm the change stuck. Tamper Protection or a
 //!    company policy can silently undo it.
 //!
-//! The user turns this on themselves, in Account. It is never automatic.
+//! The user turns this on themselves, in onboarding or Account. It is never
+//! automatic. A user who added the exclusion in Windows Security can ask Reka
+//! to check, which reads the list through the same single prompt.
 
 use std::path::Path;
 
@@ -28,22 +30,38 @@ use crate::{Code, Error, Result};
 #[cfg_attr(not(windows), allow(dead_code))]
 const DECLINED: i32 = 1223;
 
-/// The script the elevated PowerShell runs. It changes the exclusion, then
-/// writes the full list, or the error, to `result_file`.
+/// The first line of every list the elevated process writes. An empty
+/// exclusion list would otherwise leave an empty file, which reads the same as
+/// a process that never ran.
+const LIST_MARK: &str = "REKA-LIST";
+
+/// What the elevated process does before it writes the list back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
-fn elevated_script(folder: &str, add: bool, result_file: &str) -> String {
-    let cmdlet = if add {
-        "Add-MpPreference"
-    } else {
-        "Remove-MpPreference"
-    };
+enum Action {
+    Add,
+    Remove,
+    /// Change nothing. Only read the list, so Reka can see an exclusion the
+    /// user added in Windows Security.
+    Read,
+}
+
+/// The script the elevated PowerShell runs. It changes the exclusion, if
+/// asked to, then writes the full list, or the error, to `result_file`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn elevated_script(folder: &str, action: Action, result_file: &str) -> String {
     let folder = quote(folder);
+    let change = match action {
+        Action::Add => format!("\x20 Add-MpPreference -ExclusionPath {folder}\n"),
+        Action::Remove => format!("\x20 Remove-MpPreference -ExclusionPath {folder}\n"),
+        Action::Read => String::new(),
+    };
     let result_file = quote(result_file);
     format!(
         "$ErrorActionPreference = 'Stop'\n\
          try {{\n\
-         \x20 {cmdlet} -ExclusionPath {folder}\n\
-         \x20 @((Get-MpPreference).ExclusionPath) | Set-Content -LiteralPath {result_file} -Encoding UTF8\n\
+         {change}\
+         \x20 @('{LIST_MARK}') + @((Get-MpPreference).ExclusionPath) | Set-Content -LiteralPath {result_file} -Encoding UTF8\n\
          }} catch {{\n\
          \x20 'ERROR: ' + $_.Exception.Message | Set-Content -LiteralPath {result_file} -Encoding UTF8\n\
          }}"
@@ -96,10 +114,36 @@ fn parse_reply(raw: &str) -> Reply {
     Reply::List(
         text.lines()
             .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(normalize)
+            .filter(|line| !line.is_empty() && *line != LIST_MARK)
+            .map(str::to_string)
             .collect(),
     )
+}
+
+/// The exclusion that covers `folder`: the folder itself or a folder above
+/// it, since Defender skips everything under an excluded path. Returns the
+/// entry as Windows wrote it, so it can be shown and removed as is.
+fn covering(folder: &str, list: &[String]) -> Option<String> {
+    let folder = normalize(folder);
+    list.iter()
+        .find(|entry| {
+            let entry = normalize(entry);
+            !entry.is_empty() && (folder == entry || folder.starts_with(&format!("{entry}\\")))
+        })
+        .cloned()
+}
+
+/// Read the elevated process' reply to a lookup.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn lookup(folder: &str, raw: &str) -> Result<Option<String>> {
+    match parse_reply(raw) {
+        Reply::Failed(message) => Err(io_error(
+            "Windows Security did not show its exclusions.",
+            "Open Windows Security and look under Virus & threat protection, Exclusions.",
+        )
+        .with_detail(message)),
+        Reply::List(list) => Ok(covering(folder, &list)),
+    }
 }
 
 /// Check the elevated process' reply against what we asked for.
@@ -112,7 +156,9 @@ fn confirm(folder: &str, add: bool, raw: &str) -> Result<()> {
         )
         .with_detail(message)),
         Reply::List(list) => {
-            let present = list.contains(&normalize(folder));
+            let present = list
+                .iter()
+                .any(|entry| normalize(entry) == normalize(folder));
             if present == add {
                 Ok(())
             } else if add {
@@ -136,10 +182,8 @@ fn io_error(message: &str, action: &str) -> Error {
     error
 }
 
-/// Add (`exclude = true`) or remove the library folder as a Defender exclusion.
-///
-/// Blocks while the UAC prompt is open, so call it from an async command.
-pub fn set_exclusion(folder: &str, exclude: bool) -> Result<()> {
+/// The folder as the user gave it, trimmed, once it is a full path.
+fn validate(folder: &str) -> Result<&str> {
     let folder = folder.trim();
     if folder.is_empty() {
         return Err(Error::new(
@@ -147,17 +191,81 @@ pub fn set_exclusion(folder: &str, exclude: bool) -> Result<()> {
             "Choose a library folder first.",
         ));
     }
-    if !Path::new(folder).is_dir() {
-        return Err(io_error(
-            "The library folder does not exist.",
-            "Pick the library folder again in Account, then try again.",
-        ));
+    if !Path::new(folder).is_absolute() {
+        return Err(Error::new(
+            Code::InvalidInput,
+            "Use a full path that starts at the drive.",
+        )
+        .with_detail(folder));
     }
-    apply(folder, exclude)
+    Ok(folder)
 }
 
+/// Make sure there is a folder to exclude. During onboarding the library
+/// folder often does not exist yet, so excluding it creates it. Removing an
+/// exclusion needs nothing on disk: the old folder may be gone already.
+fn prepare(folder: &str, exclude: bool) -> Result<()> {
+    if !exclude {
+        return Ok(());
+    }
+    let path = Path::new(folder);
+    if path.is_dir() {
+        return Ok(());
+    }
+    if path.exists() {
+        return Err(
+            Error::new(Code::InvalidInput, "That path is a file, not a folder.")
+                .with_detail(folder),
+        );
+    }
+    std::fs::create_dir_all(path).map_err(|error| {
+        io_error(
+            "Reka could not create the library folder.",
+            "Pick a folder on a drive you can write to, then try again.",
+        )
+        .with_detail(error.to_string())
+    })
+}
+
+/// Add (`exclude = true`) or remove the library folder as a Defender exclusion.
+///
+/// Blocks while the UAC prompt is open, so call it from an async command.
+pub fn set_exclusion(folder: &str, exclude: bool) -> Result<()> {
+    let folder = validate(folder)?;
+    windows_only()?;
+    prepare(folder, exclude)?;
+    let action = if exclude { Action::Add } else { Action::Remove };
+    let raw = run_elevated(folder, action)?;
+    confirm(folder, exclude, &raw)
+}
+
+/// Is the library folder already excluded, for example by the user in
+/// Windows Security? Returns the exclusion that covers it, which may be a
+/// folder above it, or `None`.
+///
+/// Windows shows the list only to an administrator, so this raises the same
+/// single UAC prompt as `set_exclusion`. It changes nothing.
+pub fn check_exclusion(folder: &str) -> Result<Option<String>> {
+    let folder = validate(folder)?;
+    windows_only()?;
+    let raw = run_elevated(folder, Action::Read)?;
+    lookup(folder, &raw)
+}
+
+fn windows_only() -> Result<()> {
+    if cfg!(windows) {
+        Ok(())
+    } else {
+        Err(Error::new(
+            Code::UnsupportedPlatform,
+            "Antivirus exclusions are only for Windows.",
+        ))
+    }
+}
+
+/// Run `action` in an elevated PowerShell and return what it wrote back.
 #[cfg(windows)]
-fn apply(folder: &str, exclude: bool) -> Result<()> {
+fn run_elevated(folder: &str, action: Action) -> Result<String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -187,7 +295,7 @@ fn apply(folder: &str, exclude: bool) -> Result<()> {
                 .trim()
                 .eq_ignore_ascii_case("true")
         });
-    if exclude && scanning != Some(true) {
+    if action == Action::Add && scanning != Some(true) {
         return Err(io_error(
             "Windows Security is not scanning on this PC, so another antivirus is probably in charge.",
             "Add the library folder as an exclusion in that antivirus instead.",
@@ -202,7 +310,7 @@ fn apply(folder: &str, exclude: bool) -> Result<()> {
     let result_file =
         std::env::temp_dir().join(format!("reka-exclusion-{}-{nanos}.txt", std::process::id()));
     let result_path = result_file.to_string_lossy().to_string();
-    let inner = encode(&elevated_script(folder, exclude, &result_path));
+    let inner = encode(&elevated_script(folder, action, &result_path));
     let outer = encode(&launcher_script(&inner));
 
     let launched = powershell(&["-EncodedCommand", &outer]);
@@ -229,12 +337,12 @@ fn apply(folder: &str, exclude: bool) -> Result<()> {
         .with_detail(String::from_utf8_lossy(&status.stderr).trim().to_string()));
     }
 
-    // 3. Confirm the list now says what we asked for.
-    confirm(folder, exclude, &reply)
+    Ok(reply)
 }
 
 #[cfg(not(windows))]
-fn apply(_folder: &str, _exclude: bool) -> Result<()> {
+fn run_elevated(_folder: &str, _action: Action) -> Result<String> {
+    // `windows_only` stops every caller first.
     Err(Error::new(
         Code::UnsupportedPlatform,
         "Antivirus exclusions are only for Windows.",
@@ -247,10 +355,74 @@ mod tests {
 
     #[test]
     fn the_elevated_script_quotes_paths_and_picks_the_cmdlet() {
-        let script = elevated_script(r"D:\Bob's Games", true, r"C:\Temp\r.txt");
+        let script = elevated_script(r"D:\Bob's Games", Action::Add, r"C:\Temp\r.txt");
         assert!(script.contains(r"Add-MpPreference -ExclusionPath 'D:\Bob''s Games'"));
         assert!(script.contains(r"Set-Content -LiteralPath 'C:\Temp\r.txt'"));
-        assert!(elevated_script("D:\\Games", false, "r").contains("Remove-MpPreference"));
+        assert!(script.contains("@('REKA-LIST')"));
+        assert!(elevated_script("D:\\Games", Action::Remove, "r").contains("Remove-MpPreference"));
+    }
+
+    #[test]
+    fn a_lookup_changes_nothing() {
+        let script = elevated_script(r"D:\Games", Action::Read, "r");
+        assert!(!script.contains("Add-MpPreference"));
+        assert!(!script.contains("Remove-MpPreference"));
+        assert!(script.contains("Get-MpPreference"));
+    }
+
+    #[test]
+    fn an_empty_list_still_counts_as_a_reply() {
+        assert_eq!(
+            parse_reply("\u{feff}REKA-LIST\r\n\r\n"),
+            Reply::List(vec![])
+        );
+        assert_eq!(lookup(r"D:\Games", "REKA-LIST\r\n").unwrap(), None);
+    }
+
+    #[test]
+    fn an_exclusion_on_the_folder_or_above_it_covers_it() {
+        let list = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            covering(r"D:\Games", &list(&[r"C:\Other", r"d:\games\"])).as_deref(),
+            Some(r"d:\games\")
+        );
+        // The user excluded the whole drive. The entry comes back as written.
+        assert_eq!(
+            covering(r"D:\Games\Reka", &list(&[r"D:\"])).as_deref(),
+            Some(r"D:\")
+        );
+        // A sibling that shares a prefix is not a parent.
+        assert_eq!(covering(r"D:\Games2", &list(&[r"D:\Games"])), None);
+        // A folder below the library does not cover the library.
+        assert_eq!(covering(r"D:\Games", &list(&[r"D:\Games\Steam"])), None);
+    }
+
+    #[test]
+    fn a_refused_lookup_is_an_error_with_a_next_step() {
+        let error = lookup(r"D:\Games", "ERROR: denied").unwrap_err();
+        assert_eq!(error.detail, "denied");
+        assert!(error.action.contains("Exclusions"));
+    }
+
+    #[test]
+    fn excluding_creates_a_missing_folder_and_removing_needs_none() {
+        let root = std::env::temp_dir().join(format!("reka-defender-{}", std::process::id()));
+        let leaf = root.join("Games");
+        let _ = std::fs::remove_dir_all(&root);
+        let leaf_text = leaf.to_string_lossy().to_string();
+
+        assert!(prepare(&leaf_text, false).is_ok());
+        assert!(!leaf.exists(), "removing must not create anything");
+
+        prepare(&leaf_text, true).unwrap();
+        assert!(leaf.is_dir());
+
+        let file = root.join("file.txt");
+        std::fs::write(&file, b"x").unwrap();
+        let error = prepare(&file.to_string_lossy(), true).unwrap_err();
+        assert_eq!(error.code, Code::InvalidInput);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -271,7 +443,7 @@ mod tests {
     fn the_reply_is_read_with_or_without_a_bom() {
         assert_eq!(
             parse_reply("\u{feff}C:\\One\r\nD:\\Games\\\r\n"),
-            Reply::List(vec![r"c:\one".into(), r"d:\games".into()])
+            Reply::List(vec![r"C:\One".into(), r"D:\Games\".into()])
         );
         assert_eq!(
             parse_reply("\u{feff}ERROR: Access denied"),
@@ -292,13 +464,15 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_or_missing_folder_is_rejected_first() {
+    fn an_empty_or_relative_folder_is_rejected_first() {
         assert_eq!(
             set_exclusion("  ", true).unwrap_err().code,
             Code::InvalidInput
         );
-        let missing = set_exclusion("/no/such/reka/folder", true).unwrap_err();
-        assert_eq!(missing.code, Code::Io);
+        assert_eq!(
+            check_exclusion("Games").unwrap_err().code,
+            Code::InvalidInput
+        );
     }
 
     #[cfg(not(windows))]
@@ -307,5 +481,11 @@ mod tests {
         let dir = std::env::temp_dir();
         let error = set_exclusion(&dir.to_string_lossy(), true).unwrap_err();
         assert_eq!(error.code, Code::UnsupportedPlatform);
+        let error = check_exclusion(&dir.to_string_lossy()).unwrap_err();
+        assert_eq!(error.code, Code::UnsupportedPlatform);
+        // Nothing is created on a platform that cannot exclude.
+        let missing = dir.join(format!("reka-never-{}", std::process::id()));
+        let _ = set_exclusion(&missing.to_string_lossy(), true);
+        assert!(!missing.exists());
     }
 }
