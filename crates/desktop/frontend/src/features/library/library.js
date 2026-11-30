@@ -1,11 +1,7 @@
 // The Library page's list: Reka downloads and detected installs, as one kind
 // of item, plus the game the banner features. Pure, so node --test covers it.
 
-export function formatBytes(bytes) {
-  if (!bytes) return "";
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(0)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-}
+import { bytes } from "../../lib/format.js";
 
 export function sourceLabel(source) {
   if (source === "steam") return "Steam";
@@ -30,7 +26,9 @@ export function libraryItems(saved, detected, installedByFolder = new Map()) {
       appId: job.steamAppId ?? found?.steamAppId ?? null,
       source: "reka",
       folder: job.path,
-      size: formatBytes(job.totalBytes),
+      // A job with no recorded size is unknown, not a zero-byte game, so the
+      // row stays blank instead of reading "0 B".
+      size: job.totalBytes ? bytes(job.totalBytes) : "",
       playable: Boolean(job.extracted),
       installed: Boolean(job.extracted),
       catalogId: job.id ?? null,

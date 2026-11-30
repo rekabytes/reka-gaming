@@ -8,6 +8,7 @@
   import StatusLine from "../../lib/ui/StatusLine.svelte";
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
   import { useCover } from "../../lib/covers.svelte.js";
+  import { initials as initialsOf } from "../../lib/format.js";
   import { sourceLabel } from "./library.js";
 
   let { item, status = {}, onPlay, onOpen = null } = $props();
@@ -18,14 +19,7 @@
     title: item.title,
   }));
 
-  let initials = $derived(
-    item.title
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((w) => w[0] ?? "")
-      .join("")
-      .toUpperCase(),
-  );
+  let initials = $derived(initialsOf(item.title));
 </script>
 
 <article class="card">

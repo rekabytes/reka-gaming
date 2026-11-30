@@ -2,6 +2,7 @@
   // A catalog card. Art arrives from the rate-limited cover queue; until then a
   // neutral placeholder holds the exact space so the row never reflows.
   import { useCover } from "../covers.svelte.js";
+  import { initials as initialsOf } from "../format.js";
   import Skeleton from "./Skeleton.svelte";
   import Delayed from "./Delayed.svelte";
 
@@ -13,14 +14,7 @@
     title: game.title,
   }));
 
-  let initials = $derived(
-    game.title
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((w) => w[0] ?? "")
-      .join("")
-      .toUpperCase(),
-  );
+  let initials = $derived(initialsOf(game.title));
 </script>
 
 <button class="card" type="button" onclick={() => onOpen?.(game)}>

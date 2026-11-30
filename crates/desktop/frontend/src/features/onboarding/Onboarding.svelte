@@ -9,6 +9,7 @@
   import { invoke } from "../../lib/ipc.js";
   import { pickFolder } from "../../lib/folderPicker.js";
   import { report, toAppError } from "../../lib/errors.js";
+  import { bytes, GB } from "../../lib/format.js";
   import { steps, depChoice, validateStep, describeDeps } from "./steps.js";
 
   let { platform, onBack, onDone } = $props();
@@ -193,11 +194,10 @@
 
   function freeNote(l) {
     if (typeof l.freeBytes !== "number") return "";
-    const gib = l.freeBytes / 1024 ** 3;
-    const text = gib >= 1 ? `${gib.toFixed(0)} GB free` : `${(l.freeBytes / 1024 ** 2).toFixed(0)} MB free`;
     // A large game plus its extraction needs tens of GB. Warn before the
     // user commits to a drive that cannot hold it.
-    return gib < 30 ? `${text} — low, games may not fit` : text;
+    const text = `${bytes(l.freeBytes)} free`;
+    return l.freeBytes < 30 * GB ? `${text} — low, games may not fit` : text;
   }
 
   let options = $derived([
