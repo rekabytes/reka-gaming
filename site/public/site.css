@@ -1,19 +1,26 @@
 /* Reka Gaming download page. The app's own dark palette, so the site and the
    product read as one thing. */
 :root {
-  --bg: #0b0d12;
-  --surface: #12151d;
-  --surface-2: #1a1f2b;
-  --line: #232838;
+  /* Palette from tokens.css, generated from design/tokens.css by
+     scripts/site-tokens.mjs. The download page has no build step and a browser
+     ignores Tailwind's @theme, hence the generated file rather than an import
+     of the source.
+
+     Inherited: --bg, --line, --text, --accent, --accent-soft, --surface and
+     --surface-2 below. Kept local because this page is a marketing surface and
+     was tuned apart from the app on purpose. tests/tokens.test.js fails if an
+     inherited value drifts, and lists these so the difference stays a choice. */
+  --surface: var(--color-surface);
+  --surface-2: var(--color-line-soft);
+
   --line-strong: #2c3346;
-  --text: #eef1f7;
   --dim: #a6afc2;
   --faint: #6b7488;
-  --accent: #5b8cff;
-  --accent-soft: #7ba2ff;
-  --discord: #5865f2;
   --glow: rgba(91, 140, 255, 0.18);
   --radius: 14px;
+
+  /* Discord's brand blue, and this page's own easing. Neither is palette. */
+  --discord: #5865f2;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 

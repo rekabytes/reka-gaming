@@ -1,92 +1,19 @@
 @import "tailwindcss";
+@import "../../../../design/tokens.css";
 
-/* Height reserved for the floating bottom pill; pages pad by this. */
+/* App layout and app timing, the two things that are not palette. Colours come
+   from design/tokens.css above; Tailwind v4 turns its --color-* / --font-* into
+   utilities, so `bg-surface`, `text-dim` and `border-line` work with no config
+   file. --nav-h reserves the floating bottom pill's height, and every looping
+   animation reads one of the --motion-* durations so none can drift fast again:
+   spinners turn once per --motion-spin, pulses and the skeleton shimmer take a
+   full cycle. */
 :root {
   --nav-h: 4rem;
-}
-
-/* Tokens. Tailwind v4 turns each --color-* / --font-* into utilities, so
-   `bg-surface`, `text-dim`, `border-line` all work without a config file.
-   Every colour in the app is declared here and nowhere else. */
-@theme {
-  --color-bg: #0b0d12;
-  --color-surface: #12151d;
-  --color-surface-hover: #171b25;
-
-  --color-line: #232838;
-  --color-line-strong: #2d3446;
-  --color-line-soft: #1a1f2b;
-
-  --color-text: #eef1f7;
-  --color-dim: #9aa3b8;
-  --color-faint: #626b80;
-
-  --color-accent: #5b8cff;
-  --color-accent-soft: #7ba2ff;
-
-  --color-ok: #3ddc97;
-  --color-warn: #f5b544;
-  --color-err: #ff6b6b;
-
-  --font-sans:
-    -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui,
-    sans-serif;
-  --font-mono:
-    ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", monospace;
-
-  --radius-card: 18px;
-  --radius-control: 10px;
-}
-
-/* Derived values that are not plain colours, so they stay plain CSS vars.
-   Read these through the theme hook or a var() reference. */
-:root {
-  color-scheme: dark;
-
-  --accent-glow: rgba(91, 140, 255, 0.16);
-  --accent-tint: rgba(91, 140, 255, 0.07);
-  --ok-glow: rgba(61, 220, 151, 0.14);
-  --ok-tint: rgba(61, 220, 151, 0.1);
-  --accent-dim: rgba(91, 140, 255, 0.45);
-  --accent-line: rgba(91, 140, 255, 0.4);
-  --ok-line: rgba(61, 220, 151, 0.4);
-  /* DLC uses violet so it reads apart from Online (blue) and Verified (green). */
-  --dlc: #b98cff;
-  --dlc-tint: rgba(185, 140, 255, 0.12);
-  --dlc-line: rgba(185, 140, 255, 0.42);
-  --err-glow: rgba(255, 107, 107, 0.14);
-  --warn-line: rgba(245, 181, 68, 0.3);
-  --warn-tint: rgba(245, 181, 68, 0.07);
-  --err-line: rgba(255, 107, 107, 0.3);
-  --err-tint: rgba(255, 107, 107, 0.07);
-
-  /* Legacy aliases. Existing feature CSS still uses these names. */
-  --bg: var(--color-bg);
-  --bg-raised: var(--color-surface);
-  --bg-hover: var(--color-surface-hover);
-  --line: var(--color-line);
-  --line-strong: var(--color-line-strong);
-  --line-soft: var(--color-line-soft);
-  --text: var(--color-text);
-  --text-dim: var(--color-dim);
-  --text-faint: var(--color-faint);
-  --accent: var(--color-accent);
-  --accent-soft: var(--color-accent-soft);
-  --ok: var(--color-ok);
-  --warn: var(--color-warn);
-  --err: var(--color-err);
-  --radius: 12px;
-
-  /* Loading motion. Every looping animation reads one of these, so none can
-     drift fast again. Spinners turn once per --motion-spin; pulses and the
-     skeleton shimmer take a full --motion-pulse / --motion-shimmer cycle. */
   --motion-spin: 1.2s;
   --motion-sweep: 2s;
   --motion-pulse: 2.4s;
   --motion-shimmer: 2.4s;
-  --radius-lg: var(--radius-card);
-  --font: var(--font-sans);
-  --mono: var(--font-mono);
 }
 
 @layer base {

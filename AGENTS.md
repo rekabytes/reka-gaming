@@ -67,8 +67,11 @@ bridge. There is no `@tauri-apps/api` dependency.
 Node is still required for one reason: Svelte's compiler is a Node program. So
 `crates/desktop/frontend/` and `crates/admin/frontend/` each hold their own
 small `package.json` with the same five pinned packages, and nothing else. No
-Vite, no TypeScript, no svelte-check, no root JS package. The admin copies the
-desktop tokens into its own `app.css`; change both together.
+Vite, no TypeScript, no svelte-check, no root JS package. The admin imports the
+desktop's tokens from `design/tokens.css` rather than keeping a copy, so a colour
+is one edit for both. What is still copied is the admin's `Button.svelte`,
+`Card.svelte` and `ErrorNote.svelte`: sharing Svelte components would need a JS
+workspace, which this section rules out. Leave them copied and edit both.
 
 ## Project structure
 
@@ -283,8 +286,10 @@ Windows and macOS only. No Linux, no mobile, no web build.
 
 ## Design
 
-Dark theme only. Tokens live in `crates/desktop/frontend/src/app.css`; use the
-variables, never a raw hex value in a component.
+Dark theme only. Tokens live in `design/tokens.css`, which both frontends
+`@import` into their `app.css`; use the variables, never a raw hex value in a
+component. `site/tests/tokens.test.js` fails if a frontend declares a colour
+again, or if the download page's generated copy goes stale.
 
 - Background `#0b0d12`, raised surfaces `#12151d`, accent `#5b8cff`.
 - The window itself sets `theme: "Dark"` and a matching `backgroundColor`, so the
