@@ -14,8 +14,12 @@ file lists the rules, traps and steps an agent needs.
 | File | Job |
 | --- | --- |
 | `crates/backend/src/download/providers.rs` | `Source::parse`, host lists, `index_parts`, `public_https`, `provider_window_allows`. |
-| `crates/backend/src/download/resolve.rs` | Share page to file URL. `locate`, `finish`, `Step::NeedsBrowser`. |
-| `crates/backend/src/download/mod.rs` | `sources` and `ready` read the index's `download_links`; `ready` drives the button. `download`, `download_file` over parts, `fetch_part`, `finish`, `Destination`. |
+| `crates/backend/src/download/resolve.rs` | Share page to file URL. `locate`, `finish` (resolver: takes a `Step`, returns `Located`), `Step::NeedsBrowser`. |
+| `crates/backend/src/download/mod.rs` | The surface the shell calls: `download`, `download_file` over parts, `register`/`cancel`/`unregister`, `Progress`, `Stage`, `Receipt`. `sources` and `ready` read the index's `download_links`; `ready` drives the button. |
+| `crates/backend/src/download/destination.rs` | `Destination`: the `{library}/Downloads/{title}` folder, `.reka.part` naming, publish on size match, delete-all on drop. |
+| `crates/backend/src/download/filename.rs` | `disposition_name`, `filename_from_url`, `safe_filename`. Names a download may take on disk. |
+| `crates/backend/src/download/transfer.rs` | `Part`, `fetch_part`, `finish` (transfer: takes the `Destination`, returns a `Receipt`). The read loop, the size ceiling, the page-instead-of-file check, extraction. |
+| `crates/backend/src/download/test_support.rs` | `Fixture`, `never`. The fake ureq transport the download tests share. Test-only. |
 | `crates/backend/src/extract.rs` | zip and rar, `is_later_volume` for split RAR sets. |
 | `crates/desktop/src/provider_window.rs` | Hidden webview fallback, `file_url`. |
 | `crates/desktop/src/lib.rs` | `download_game` passes `provider_window::file_url` as the `browser` closure. |
