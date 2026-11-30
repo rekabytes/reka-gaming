@@ -91,6 +91,8 @@ writing), useful if a bulk view ever needs it.
   directory. It uses the call-only host API with plain HTTPS and keeps no
   browser session. If the tool finds no file URL for the selected release,
   the Downloads page reports that result.
+  SUPERSEDED: the app stopped calling this helper on 2026-11-29, and #6
+  deleted `scripts/api-anything` on 2026-11-30.
 
 ## Composition (implemented 2026-11-25)
 
