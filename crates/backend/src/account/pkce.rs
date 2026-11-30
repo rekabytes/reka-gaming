@@ -1,15 +1,9 @@
 //! Proof Key for Code Exchange (RFC 7636, method S256). The verifier stays on
 //! this machine; only its hash goes to the issuer.
 
+use crate::encoding::base64url;
 use crate::{Code, Error, Result};
 use sha2::{Digest, Sha256};
-
-pub(super) fn base64url(bytes: &[u8]) -> String {
-    crate::install::base64(bytes)
-        .trim_end_matches('=')
-        .replace('+', "-")
-        .replace('/', "_")
-}
 
 pub(super) fn random() -> Result<String> {
     let mut bytes = [0u8; 32];

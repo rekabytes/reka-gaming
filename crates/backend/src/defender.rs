@@ -283,7 +283,7 @@ fn run_elevated(folder: &str, action: Action) -> Result<String> {
             .encode_utf16()
             .flat_map(|unit| unit.to_le_bytes())
             .collect();
-        crate::install::base64(&utf16)
+        crate::encoding::base64(&utf16)
     };
 
     // 1. Is Defender the antivirus that is scanning?

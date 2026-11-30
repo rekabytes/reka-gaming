@@ -7,6 +7,7 @@ pub mod defender;
 pub mod detail;
 pub mod diskspace;
 pub mod download;
+pub mod encoding;
 pub mod engine;
 pub mod error;
 pub mod extract;
