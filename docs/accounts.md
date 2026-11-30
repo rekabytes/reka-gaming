@@ -187,8 +187,14 @@ admin does not hand out each key.
 - Seller passwords are stored as Argon2 hashes. Sign-in allows 5 attempts per
   username per minute. Turning a seller off or setting a new password ends
   their sessions.
+- The password the admin sets travels over chat, so it works once. At first
+  sign-in the seller must choose their own before they can see or make keys;
+  until then `/seller/v1/keys` answers 403 `password_change_required`. When
+  the admin sets a new password (a reset), the seller chooses again at the
+  next sign-in. The Sellers page marks these rows "waiting for first
+  sign-in". Changing the password ends the seller's other sessions.
 
-The seller API is `/seller/v1` (`session`, `me`, `keys`) on reka-api's internal
+The seller API is `/seller/v1` (`session`, `me`, `keys`, `password`) on reka-api's internal
 admin listener, reached through reka-admin's `/api/seller/v1`. Seller tokens
 have their own audience, so a seller token never works on an admin route. The
 admin side is `/admin/v1/sellers`, `/sellers/{id}`, `/sellers/{id}/topup`,
@@ -237,6 +243,7 @@ PC. Failures use the codes `key_not_found`, `key_in_use`, `key_inactive` and
 - `sellers`, `seller_topups` and `seller_sessions`: resellers, the payments
   the admin recorded, and seller page sessions. `activation_keys.seller_id`
   says which seller made a key. From `0005_sellers.sql`.
+  `sellers.must_change_password` is from `0006_seller_password_change.sql`.
 
 ## Run it locally
 

@@ -10,6 +10,9 @@
 //!   locked, so two quick clicks cannot overspend.
 //! - Seller keys are lifetime keys for one PC. Only the admin can revoke a
 //!   key or reset its PC.
+//! - The password the admin sets travels over chat, so it only works once:
+//!   until the seller chooses their own, `/seller/v1/keys` answers 403
+//!   `password_change_required`. An admin reset sets the flag again.
 //!
 //! Both halves live on the internal admin listener, never on the public API.
 //! `/admin/v1/sellers*` needs the admin token; `/seller/v1/*` needs a seller
@@ -161,11 +164,34 @@ async fn record(state: &AppState, action: &str, target: &str) -> Result<(), ApiE
 #[derive(Clone, Copy)]
 struct SellerId(i64);
 
+/// True while the seller still has the password the admin sent them.
+#[derive(Clone, Copy)]
+struct MustChange(bool);
+
+fn change_first() -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "password_change_required",
+        "Choose a new password first.",
+        "Set your own password, then make keys.",
+    )
+}
+
+/// Refuse while the seller still has the admin's password.
+fn own_password(must_change: MustChange) -> Result<(), ApiError> {
+    if must_change.0 {
+        Err(change_first())
+    } else {
+        Ok(())
+    }
+}
+
 pub fn seller_routes(state: AppState) -> Router<AppState> {
     let protected = Router::new()
         .route("/seller/v1/session", get(session).delete(logout))
         .route("/seller/v1/me", get(me))
         .route("/seller/v1/keys", get(my_keys).post(make_keys))
+        .route("/seller/v1/password", post(change_password))
         .route_layer(middleware::from_fn_with_state(state, authorize));
     Router::new()
         .route(
@@ -184,8 +210,8 @@ async fn authorize(
     let token = bearer(request.headers()).ok_or_else(unauthorized)?;
     let id =
         admin_token::verify_seller(&token, &admin.token_secret, now()).ok_or_else(unauthorized)?;
-    let valid: Option<bool> = sqlx::query_scalar(
-        "SELECT s.expires_at > $3 AND p.disabled_at IS NULL
+    let row: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT s.expires_at > $3 AND p.disabled_at IS NULL, p.must_change_password
          FROM seller_sessions s JOIN sellers p ON p.id = s.seller_id
          WHERE s.token_hash = $1 AND s.seller_id = $2",
     )
@@ -194,10 +220,11 @@ async fn authorize(
     .bind(now())
     .fetch_optional(&state.pool)
     .await?;
-    if valid != Some(true) {
+    let Some((true, must_change)) = row else {
         return Err(unauthorized());
-    }
+    };
     request.extensions_mut().insert(SellerId(id));
+    request.extensions_mut().insert(MustChange(must_change));
     Ok(next.run(request).await)
 }
 
@@ -244,17 +271,20 @@ async fn login(
             "Wait a minute, then try again.",
         ));
     }
-    let row = sqlx::query("SELECT id, password_hash, disabled_at FROM sellers WHERE username = $1")
-        .bind(&username)
-        .fetch_optional(&state.pool)
-        .await?;
-    let (id, stored, disabled) = match &row {
+    let row = sqlx::query(
+        "SELECT id, password_hash, disabled_at, must_change_password FROM sellers WHERE username = $1",
+    )
+    .bind(&username)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (id, stored, disabled, must_change) = match &row {
         Some(r) => (
             r.get::<i64, _>(0),
             r.get::<String, _>(1),
             r.get::<Option<i64>, _>(2).is_some(),
+            r.get::<bool, _>(3),
         ),
-        None => (0, DECOY.to_owned(), true),
+        None => (0, DECOY.to_owned(), true, false),
     };
     let password = login.password.clone();
     let matches = tokio::task::spawn_blocking(move || password_matches(&password, &stored))
@@ -292,7 +322,9 @@ async fn login(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(Json(json!({ "token": token })))
+    Ok(Json(
+        json!({ "token": token, "must_change_password": must_change }),
+    ))
 }
 
 async fn session() -> Json<Value> {
@@ -361,15 +393,20 @@ fn account_json(a: &Account) -> Value {
     })
 }
 
+/// The seller's own account. Allowed before the first password change, so
+/// the page can tell the seller to choose one after a reload.
 async fn me(
     State(state): State<AppState>,
     Extension(SellerId(id)): Extension<SellerId>,
+    Extension(must_change): Extension<MustChange>,
 ) -> Result<Json<Value>, ApiError> {
     let mut conn = state.pool.acquire().await?;
     let account = account(&mut conn, id, false)
         .await?
         .ok_or_else(unauthorized)?;
-    Ok(Json(account_json(&account)))
+    let mut body = account_json(&account);
+    body["must_change_password"] = json!(must_change.0);
+    Ok(Json(body))
 }
 
 /// The seller's own keys, newest first. No buyer email: only whether and
@@ -377,7 +414,9 @@ async fn me(
 async fn my_keys(
     State(state): State<AppState>,
     Extension(SellerId(id)): Extension<SellerId>,
+    Extension(must_change): Extension<MustChange>,
 ) -> Result<Json<Value>, ApiError> {
+    own_password(must_change)?;
     let at = now();
     let rows = sqlx::query(
         "SELECT id, label, created_at, redeemed_at, expires_at, revoked_at
@@ -410,8 +449,10 @@ struct Make {
 async fn make_keys(
     State(state): State<AppState>,
     Extension(SellerId(id)): Extension<SellerId>,
+    Extension(must_change): Extension<MustChange>,
     payload: Result<Json<Make>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
+    own_password(must_change)?;
     let Json(request) = payload.map_err(|_| ApiError::invalid("Invalid request."))?;
     let label = request.label.trim().to_owned();
     if label.is_empty() || label.chars().count() > 100 {
@@ -480,6 +521,79 @@ async fn make_keys(
     })))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PasswordChange {
+    current: String,
+    new: String,
+}
+
+/// The seller replaces their password: required once after the admin sets
+/// one, allowed any time after. Ends the seller's other sessions and keeps
+/// this one.
+async fn change_password(
+    State(state): State<AppState>,
+    Extension(SellerId(id)): Extension<SellerId>,
+    headers: HeaderMap,
+    payload: Result<Json<PasswordChange>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let Json(request) = payload.map_err(|_| ApiError::invalid("Invalid request."))?;
+    let token = bearer(&headers).ok_or_else(unauthorized)?;
+    check_password(&request.new)?;
+    if request.new == request.current {
+        return Err(bad(
+            "same_password",
+            "The new password is the same as the old one.",
+            "Choose a password the admin does not know.",
+        ));
+    }
+    let stored: Option<(String, String)> =
+        sqlx::query_as("SELECT username, password_hash FROM sellers WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let (username, stored) = stored.ok_or_else(unauthorized)?;
+    let current = request.current.clone();
+    let new = request.new.clone();
+    let new_hash = tokio::task::spawn_blocking(move || {
+        password_matches(&current, &stored)
+            .then(|| hash_password(&new))
+            .transpose()
+    })
+    .await
+    .map_err(|_| ApiError::storage())??;
+    let Some(new_hash) = new_hash else {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "wrong_password",
+            "Your current password is wrong.",
+            "Type the password you signed in with.",
+        ));
+    };
+    let mut tx = state.pool.begin().await?;
+    sqlx::query(
+        "UPDATE sellers SET password_hash = $2, must_change_password = false WHERE id = $1",
+    )
+    .bind(id)
+    .bind(new_hash)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM seller_sessions WHERE seller_id = $1 AND token_hash <> $2")
+        .bind(id)
+        .bind(hash(&token))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO audit (created_at, action, target) VALUES ($1, 'seller_password_changed', $2)",
+    )
+    .bind(now())
+    .bind(&username)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "changed": true })))
+}
+
 // ---------------------------------------------------------------------------
 // The admin's side: /admin/v1/sellers. Mounted behind the admin middleware.
 
@@ -495,7 +609,7 @@ pub fn admin_routes() -> Router<AppState> {
 async fn list(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let rows = sqlx::query(
         "SELECT p.id, p.username, p.name, p.price_sen, p.balance, p.monthly_cap, p.created_at,
-                p.disabled_at,
+                p.disabled_at, p.must_change_password,
                 (SELECT count(*) FROM activation_keys k WHERE k.seller_id = p.id AND k.created_at >= $1),
                 (SELECT count(*) FROM activation_keys k WHERE k.seller_id = p.id),
                 (SELECT count(*) FROM activation_keys k WHERE k.seller_id = p.id AND k.redeemed_at IS NOT NULL),
@@ -510,7 +624,7 @@ async fn list(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
             let price: i32 = r.get(3);
             let balance: i32 = r.get(4);
             let cap: Option<i32> = r.get(5);
-            let month: i64 = r.get(8);
+            let month: i64 = r.get(9);
             json!({
                 "id": r.get::<i64, _>(0),
                 "username": r.get::<String, _>(1),
@@ -521,10 +635,11 @@ async fn list(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
                 "monthly_cap": cap,
                 "created_at": r.get::<i64, _>(6),
                 "disabled": r.get::<Option<i64>, _>(7).is_some(),
+                "must_change_password": r.get::<bool, _>(8),
                 "made_this_month": month,
-                "made_total": r.get::<i64, _>(9),
-                "activated": r.get::<i64, _>(10),
-                "paid_sen": r.get::<i64, _>(11),
+                "made_total": r.get::<i64, _>(10),
+                "activated": r.get::<i64, _>(11),
+                "paid_sen": r.get::<i64, _>(12),
                 "remaining": remaining(price, balance, cap, month),
             })
         }).collect::<Vec<_>>()
@@ -596,8 +711,9 @@ async fn create(
         .await
         .map_err(|_| ApiError::storage())??;
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO sellers (username, name, password_hash, price_sen, monthly_cap, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        "INSERT INTO sellers (username, name, password_hash, price_sen, monthly_cap, created_at,
+                              must_change_password)
+         VALUES ($1, $2, $3, $4, $5, $6, true) RETURNING id",
     )
     .bind(&username)
     .bind(&name)
@@ -653,7 +769,8 @@ async fn update(
     let mut tx = state.pool.begin().await?;
     let username: Option<String> = sqlx::query_scalar(
         "UPDATE sellers SET name = $2, price_sen = $3, monthly_cap = $4,
-                password_hash = coalesce($5, password_hash)
+                password_hash = coalesce($5, password_hash),
+                must_change_password = must_change_password OR $5 IS NOT NULL
          WHERE id = $1 RETURNING username",
     )
     .bind(id)
@@ -667,7 +784,8 @@ async fn update(
         return Err(hidden());
     };
     if new_hash.is_some() {
-        // A new password signs the seller out everywhere.
+        // A new password signs the seller out everywhere, and they choose
+        // their own again at the next sign-in.
         sqlx::query("DELETE FROM seller_sessions WHERE seller_id = $1")
             .bind(id)
             .execute(&mut *tx)

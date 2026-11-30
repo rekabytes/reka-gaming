@@ -196,8 +196,8 @@
   <ErrorNote error={addError} />
   {#if added}
     <p class="ok">
-      Added {added}. Send them the seller link and their password. The link is
-      <code>/seller/login?key=</code> followed by SELLER_URL_KEY from admin.env.
+      Added {added}. Send them the seller link and their password. They choose their own password when they first
+      sign in. The link is <code>/seller/login?key=</code> followed by SELLER_URL_KEY from admin.env.
     </p>
   {/if}
 </Card>
@@ -220,7 +220,9 @@
         <tr class:off={s.disabled}>
           <td>
             <span class="name">{s.name}</span>
-            <span class="sub">{s.username}{s.disabled ? " · turned off" : ""}</span>
+            <span class="sub">
+              {s.username}{s.disabled ? " · turned off" : ""}{s.must_change_password ? " · waiting for first sign-in" : ""}
+            </span>
           </td>
           <td>{s.free ? "Free" : rm(s.price_sen)}</td>
           <td>
@@ -253,7 +255,7 @@
                   <Field id="e-name" label="Name" bind:value={editName} />
                   <Field id="e-price" label="Price per key (RM)" bind:value={editPrice} />
                   <Field id="e-cap" label="Keys per month" hint="Empty: no cap" bind:value={editCap} />
-                  <Field id="e-password" label="New password" type="password" autocomplete="new-password" hint="Empty keeps it. A new one signs them out." bind:value={editPassword} />
+                  <Field id="e-password" label="New password" type="password" autocomplete="new-password" hint="Empty keeps it. A new one signs them out, and they choose their own at next sign-in." bind:value={editPassword} />
                   <div class="submit"><Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</Button></div>
                 </form>
               {/if}

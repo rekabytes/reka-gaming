@@ -916,9 +916,70 @@ async fn sellers_make_keys_only_within_their_balance_and_cap() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, body) = call(state, seller_login("ALI_STORE", "seller password 1")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["must_change_password"], true);
     let paid = body["token"].as_str().unwrap().to_owned();
     let (_, body) = call(state, seller_login("free_one", "seller password 1")).await;
     let free = body["token"].as_str().unwrap().to_owned();
+
+    // The admin's password works once: no keys until the seller picks their own.
+    let (status, me) = call(state, admin("GET", "/seller/v1/me", &paid, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["must_change_password"], true);
+    for (method, body) in [("GET", None), ("POST", Some(json!({ "label": "buyer#1" })))] {
+        let (status, body) = call(state, admin(method, "/seller/v1/keys", &paid, body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method}");
+        assert_eq!(body["code"], "password_change_required");
+    }
+    let change = |token: &str, current: &str, new: &str| {
+        admin(
+            "POST",
+            "/seller/v1/password",
+            token,
+            Some(json!({ "current": current, "new": new })),
+        )
+    };
+    let (status, body) = call(state, change(&paid, "wrong password", "ali own password")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "wrong_password");
+    let (status, body) = call(
+        state,
+        change(&paid, "seller password 1", "seller password 1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "same_password");
+    let (status, body) = call(state, change(&paid, "seller password 1", "short")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_password");
+
+    // A second session from before the change is ended; this one stays.
+    let (_, body) = call(state, seller_login("ali_store", "seller password 1")).await;
+    let other = body["token"].as_str().unwrap().to_owned();
+    let (status, body) = call(
+        state,
+        change(&paid, "seller password 1", "ali own password"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = call(state, admin("GET", "/seller/v1/me", &other, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, me) = call(state, admin("GET", "/seller/v1/me", &paid, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["must_change_password"], false);
+    let (status, _) = call(state, seller_login("ali_store", "seller password 1")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = call(state, seller_login("ali_store", "ali own password")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["must_change_password"], false);
+    let (status, _) = call(
+        state,
+        change(&free, "seller password 1", "free own password"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Sign-ins are limited to five a minute per username; start afresh.
+    state.seller_login_gate.lock().unwrap().clear();
 
     // A seller token is not an admin token, and the other way round.
     for path in ["/admin/v1/keys", "/admin/v1/sellers", "/admin/v1/users"] {
@@ -1013,7 +1074,10 @@ async fn sellers_make_keys_only_within_their_balance_and_cap() {
         .unwrap()
         .clone();
     assert_eq!(ali["made_total"], 3);
+    assert_eq!(ali["must_change_password"], false);
     assert_eq!(ali["paid_sen"], 6000);
+
+    state.seller_login_gate.lock().unwrap().clear();
 
     // Turning a seller off ends their session and blocks sign-in.
     let (status, _) = call(
@@ -1029,7 +1093,7 @@ async fn sellers_make_keys_only_within_their_balance_and_cap() {
     assert_eq!(status, StatusCode::OK);
     let (status, _) = call(state, admin("GET", "/seller/v1/me", &paid, None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, body) = call(state, seller_login("ali_store", "seller password 1")).await;
+    let (status, body) = call(state, seller_login("ali_store", "ali own password")).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["code"], "seller_disabled");
 
@@ -1045,7 +1109,7 @@ async fn sellers_make_keys_only_within_their_balance_and_cap() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, body) = call(state, seller_login("ali_store", "seller password 1")).await;
+    let (_, body) = call(state, seller_login("ali_store", "ali own password")).await;
     let paid = body["token"].as_str().unwrap().to_owned();
     let (status, _) = call(
         state,
@@ -1063,8 +1127,13 @@ async fn sellers_make_keys_only_within_their_balance_and_cap() {
     assert_eq!(status, StatusCode::OK);
     let (status, _) = call(state, admin("GET", "/seller/v1/me", &paid, None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _) = call(state, seller_login("ali_store", "a brand new password")).await;
+    // A reset by the admin means choosing a new password again.
+    let (status, body) = call(state, seller_login("ali_store", "a brand new password")).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["must_change_password"], true);
+    let paid = body["token"].as_str().unwrap().to_owned();
+    let (status, _) = call(state, admin("GET", "/seller/v1/keys", &paid, None)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
     let (_, audit) = call(state, admin("GET", "/admin/v1/audit", &root, None)).await;
     let actions: Vec<&str> = audit["events"]
@@ -1079,6 +1148,7 @@ async fn sellers_make_keys_only_within_their_balance_and_cap() {
         "seller_keys_created",
         "seller_disabled",
         "seller_updated_with_password",
+        "seller_password_changed",
     ] {
         assert!(
             actions.contains(&action),

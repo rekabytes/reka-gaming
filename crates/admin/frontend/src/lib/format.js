@@ -134,3 +134,15 @@ export function limitText(s) {
   if (!parts.length) return "No limit";
   return parts.join(", ");
 }
+
+/** Check the seller's choose-a-password form. */
+export function validatePasswordChange({ current, next, again }) {
+  if (!String(current ?? "")) return fail("Type your current password.", "It is the one you signed in with.");
+  const n = String(next ?? "");
+  if (n.length < 10 || n.length > 200) {
+    return fail("The new password must be 10 to 200 characters.", "A short sentence is easy to remember and hard to guess.");
+  }
+  if (n === current) return fail("The new password is the same as the old one.", "Choose a password the admin does not know.");
+  if (n !== again) return fail("The two new passwords are different.", "Type the same new password in both boxes.");
+  return null;
+}

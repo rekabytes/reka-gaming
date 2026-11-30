@@ -1227,3 +1227,12 @@ reka-admin says. The old bundle routed `/sellers` to the seller home.
   browser runs with what the server serves before reading code. Check the
   asset's `cache-control` through the public hostname, not on rkb.
 - The site (`site/`) has the same 4-hour cache and no stamp yet.
+
+## Do not repeat: `git stash` in a shared checkout (2026-11-30)
+
+Another session can be editing this checkout at the same time. A
+`git stash` / `git stash pop` to compare against HEAD also took that
+session's work, and `pop` without `--index` turned its staged `git mv`
+renames into staged adds plus unstaged deletes. To compare against HEAD,
+use `git worktree add /tmp/reka-head HEAD` or `git show HEAD:path`, never
+stash.

@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { toError, signedOut, isSellerPath } from "../src/lib/api.js";
 import { contentHash, stampAssets } from "../stamp.mjs";
-import { validateCreate, validateReason, alertText, who, expiry } from "../src/lib/format.js";
+import { validatePasswordChange, validateCreate, validateReason, alertText, who, expiry } from "../src/lib/format.js";
 
 test("a server failure keeps its message and next step", () => {
   const e = toError(400, { code: "invalid_label", message: "Give the keys a label.", action: "Type one." });
@@ -104,4 +104,14 @@ test("the hash changes with the content and nothing else", () => {
   assert.equal(contentHash("a"), contentHash("a"));
   assert.notEqual(contentHash("a"), contentHash("b"));
   assert.match(contentHash("a"), /^[0-9a-f]{12}$/);
+});
+
+test("a seller's new password must be long, new and typed twice the same", () => {
+  const ok = { current: "from the admin", next: "my own password", again: "my own password" };
+  assert.equal(validatePasswordChange(ok), null);
+  assert.ok(validatePasswordChange({ ...ok, current: "" }));
+  assert.ok(validatePasswordChange({ ...ok, next: "short", again: "short" }));
+  assert.ok(validatePasswordChange({ ...ok, next: "x".repeat(201), again: "x".repeat(201) }));
+  assert.ok(validatePasswordChange({ ...ok, next: "from the admin", again: "from the admin" }));
+  assert.match(validatePasswordChange({ ...ok, again: "my own passwor" }).message, /different/);
 });

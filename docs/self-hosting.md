@@ -193,14 +193,18 @@ keys, so each seller is added by the admin:
    a password of 10+ characters, the price per key, and the keys per month
    (empty means no cap).
 3. Send the seller their username, the password and the seller link above,
-   in a private message. Never post the link in a channel.
+   in a private message. Never post the link in a channel. The password works
+   once: at first sign-in the seller must choose their own before they can
+   make keys. Their row says "waiting for first sign-in" until they do.
 4. A paid seller pays you on Discord or Telegram. Record it with Top up on
    their row; the keys they paid for are added to their balance.
 5. The seller signs in on the link and makes keys for their buyers, 1 to 10
    at a time, up to their balance or monthly cap.
 
 Only the admin can revoke a key or reset a key's PC. To stop a seller, use
-Turn off on their row; that also signs them out.
+Turn off on their row; that also signs them out. If a seller forgets their
+password, set a new one with Edit on their row and send it to them; they
+choose their own again when they sign in.
 
 ### When the Sellers page shows 404 errors
 

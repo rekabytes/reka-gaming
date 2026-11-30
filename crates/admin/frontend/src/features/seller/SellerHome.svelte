@@ -6,6 +6,7 @@
   import Field from "../../lib/ui/Field.svelte";
   import Badge from "../../lib/ui/Badge.svelte";
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
+  import ChangePassword from "./ChangePassword.svelte";
   import { sellerApi, signedOut } from "../../lib/api.js";
   import { day, rm, validateMake } from "../../lib/format.js";
   import { go } from "../../lib/router.svelte.js";
@@ -27,9 +28,10 @@
     loading = true;
     loadError = null;
     try {
-      const [m, k] = await Promise.all([sellerApi("/me"), sellerApi("/keys")]);
+      const m = await sellerApi("/me");
+      // Keys stay locked until the seller replaces the admin's password.
+      keys = m.must_change_password ? [] : (await sellerApi("/keys")).keys;
       me = m;
-      keys = k.keys;
     } catch (thrown) {
       if (signedOut(thrown)) {
         go("/seller/signed-out", { replace: true });
@@ -69,6 +71,8 @@
       await load();
     } catch (thrown) {
       makeError = thrown;
+      // An admin reset while the page was open: show the password form.
+      if (thrown?.code === "password_change_required") await load();
     } finally {
       making = false;
     }
@@ -105,6 +109,8 @@
     <p class="dim mt-6">Loading…</p>
   {:else if loadError && !me}
     <ErrorNote error={loadError} onRetry={load} />
+  {:else if me?.must_change_password}
+    <ChangePassword onChanged={load} />
   {:else if me}
     <div class="stats">
       <div class="stat">

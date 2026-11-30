@@ -307,7 +307,10 @@ pub fn allowed(path: &[&str], method: &Method) -> bool {
 pub fn seller_allowed(path: &[&str], method: &Method) -> bool {
     matches!(
         (path, method.as_str()),
-        (["session"], "GET" | "POST" | "DELETE") | (["me"], "GET") | (["keys"], "GET" | "POST")
+        (["session"], "GET" | "POST" | "DELETE")
+            | (["me"], "GET")
+            | (["keys"], "GET" | "POST")
+            | (["password"], "POST")
     )
 }
 
@@ -566,6 +569,8 @@ mod tests {
         assert!(seller_allowed(&["session"], &Method::POST));
         assert!(seller_allowed(&["me"], &Method::GET));
         assert!(seller_allowed(&["keys"], &Method::POST));
+        assert!(seller_allowed(&["password"], &Method::POST));
+        assert!(!seller_allowed(&["password"], &Method::GET));
         for (path, method) in [
             (&["keys", "1"][..], Method::GET),
             (&["keys", "1", "reset-pcs"][..], Method::POST),
