@@ -2,9 +2,10 @@
 //! saved file second: sign in, enter a key, or go about your business.
 
 use super::client::{call, fetch_me, refresh, MeReply};
-use super::store::{forget, now, read, settings_dir, write, Stored};
+use super::store::{forget, read, settings_dir, write, Stored};
 use super::{api_url, Gate, Me};
 use reka_db::account::AuthConfig;
+use reka_db::time::now;
 use serde::{Deserialize, Serialize};
 
 /// How long a saved activation keeps working while the server cannot be

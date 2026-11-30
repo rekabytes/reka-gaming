@@ -29,7 +29,7 @@ use rand::RngCore;
 use reka_db::account::{AuthConfig, Me, RefreshRequest, Session, SessionRequest};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 pub const ACCESS_SECONDS: i64 = 1800;
 pub const SESSION_SECONDS: i64 = 30 * 86400;
@@ -46,12 +46,8 @@ type Client = CoreClient<
     EndpointMaybeSet,
 >;
 
-pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
+/// Every token and key row is stamped with this, so one clock is the rule.
+pub use reka_db::time::now;
 
 fn random_token() -> String {
     let mut bytes = [0; 32];

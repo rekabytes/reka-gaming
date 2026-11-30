@@ -1,10 +1,11 @@
 //! Calls to the Reka API. A signed-in request carries the bearer token and the
 //! hashed PC identity, which is what the server ties the session to.
 
-use super::store::{now, write, Stored};
+use super::store::{write, Stored};
 use super::{machine::machine_id, Me};
 use crate::{Code, Error, Result};
 use reka_db::account::{ApiFailure, Session};
+use reka_db::time::now;
 use serde::Deserialize;
 use std::time::Duration;
 
