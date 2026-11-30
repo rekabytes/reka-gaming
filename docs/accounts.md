@@ -314,7 +314,7 @@ Leave `OIDC_CLIENT_SECRET` unset. A desktop app cannot keep a secret.
 ## Tests
 
 `cargo test -p reka-api` runs the unit tests. The Postgres tests in
-`crates/api/tests/accounts.rs` need a server where the user may create
+`crates/api/tests/` (one file per feature, helpers in `support/mod.rs`) need a server where the user may create
 databases. Each test makes its own database and drops it afterwards:
 
 ```sh

@@ -977,7 +977,7 @@ exist again. Kept for the reasoning only.
   in account.json (`Stored.banned`) and locks even when activation is not
   required and even offline.
 - Tests that call /v1/me for a session opened with a machine ID must send the
-  header (`on_pc` helper in crates/api/tests/accounts.rs), or the session is
+  header (`on_pc` helper in crates/api/tests/support/mod.rs), or the session is
   ended as copied. That is the rule working, not a bug.
 - Process rule from the user (also in ~/.claude/CLAUDE.md): do only the named
   action. A question gets words only. No version bumps, tags, releases or
