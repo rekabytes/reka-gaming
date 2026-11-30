@@ -87,6 +87,7 @@ fn challenge(verifier: &str) -> String {
 // ---------- this PC ----------
 
 /// Pull `IOPlatformUUID` out of `ioreg -rd1 -c IOPlatformExpertDevice`.
+#[cfg_attr(windows, allow(dead_code))] // used on macOS, tested everywhere
 fn parse_ioreg(text: &str) -> Option<String> {
     let line = text.lines().find(|l| l.contains("\"IOPlatformUUID\""))?;
     let value = line.split('=').nth(1)?.trim().trim_matches('"').trim();
@@ -95,6 +96,7 @@ fn parse_ioreg(text: &str) -> Option<String> {
 
 /// Pull `MachineGuid` out of
 /// `reg query HKLM\SOFTWARE\Microsoft\Cryptography /v MachineGuid`.
+#[cfg_attr(not(windows), allow(dead_code))] // used on Windows, tested everywhere
 fn parse_reg(text: &str) -> Option<String> {
     let line = text
         .lines()
@@ -108,7 +110,12 @@ fn parse_reg(text: &str) -> Option<String> {
 /// address, which macOS and Windows randomise on Wi-Fi.
 fn raw_machine_id() -> Option<String> {
     use std::process::Command;
-    if cfg!(windows) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // reg.exe is a console program. Without this flag a black window
+        // flashes on every launch, because the app asks for this ID at startup.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let out = Command::new("reg")
             .args([
                 "query",
@@ -117,10 +124,13 @@ fn raw_machine_id() -> Option<String> {
                 "MachineGuid",
                 "/reg:64",
             ])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .ok()?;
         parse_reg(&String::from_utf8_lossy(&out.stdout))
-    } else {
+    }
+    #[cfg(not(windows))]
+    {
         let out = Command::new("ioreg")
             .args(["-rd1", "-c", "IOPlatformExpertDevice"])
             .output()

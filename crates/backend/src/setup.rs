@@ -247,7 +247,16 @@ fn which(name: &str) -> Option<PathBuf> {
 
 /// Ask a tool for its version. Bounded, and never fails the whole check.
 fn probe_version(program: &Path, arg: &str) -> String {
-    let Ok(output) = std::process::Command::new(program).arg(arg).output() else {
+    let mut command = std::process::Command::new(program);
+    command.arg(arg);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Most tools are console programs. Hide the window each probe opens.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let Ok(output) = command.output() else {
         return String::new();
     };
     if !output.status.success() {

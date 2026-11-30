@@ -157,8 +157,13 @@ fn find_marker_names(root: &Path) -> Vec<String> {
 pub fn steam_running() -> bool {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        // tasklist is a console program. Hide its window, or it flashes each
+        // time a game page or Play checks for Steam.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let out = std::process::Command::new("tasklist")
             .args(["/fi", "imagename eq steam.exe", "/fo", "csv", "/nh"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output();
         match out {
             Ok(o) => String::from_utf8_lossy(&o.stdout)
