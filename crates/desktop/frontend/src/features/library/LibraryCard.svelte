@@ -7,26 +7,16 @@
   import Delayed from "../../lib/ui/Delayed.svelte";
   import StatusLine from "../../lib/ui/StatusLine.svelte";
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
-  import { requestCover, coverFor, hasCover, onCovers } from "../../lib/covers.js";
+  import { useCover } from "../../lib/covers.svelte.js";
   import { sourceLabel } from "./library.js";
 
   let { item, status = {}, onPlay, onOpen = null } = $props();
 
-  let art = $state(null);
-  let settled = $state(false);
-
-  $effect(() => {
-    const { appId, title } = item;
-    requestCover(appId, "header", title);
-    const read = () => {
-      if (hasCover(appId, "header", title)) {
-        art = coverFor(appId, "header", title);
-        settled = true;
-      }
-    };
-    read();
-    return onCovers(read);
-  });
+  const cover = useCover(() => ({
+    appId: item.appId,
+    kind: "header",
+    title: item.title,
+  }));
 
   let initials = $derived(
     item.title
@@ -40,11 +30,11 @@
 
 <article class="card">
   <div class="art">
-    {#if art}
-      <img src={art} alt="" loading="lazy" decoding="async" />
+    {#if cover.src}
+      <img src={cover.src} alt="" loading="lazy" decoding="async" />
     {:else}
       <span class="fallback" aria-hidden="true">{initials}</span>
-      {#if !settled}<Delayed when={!settled}><Skeleton fill radius="0" /></Delayed>{/if}
+      {#if !cover.settled}<Delayed when={!cover.settled}><Skeleton fill radius="0" /></Delayed>{/if}
     {/if}
     <span class="scrim" aria-hidden="true"></span>
     <span class="title">{item.title}</span>
