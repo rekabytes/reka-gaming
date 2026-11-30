@@ -4,7 +4,7 @@
 mod support;
 
 use axum::http::StatusCode;
-use reka_api::auth;
+use reka_api::sessions;
 use reka_db::account::Me;
 use support::{activate, call, me_request, on_pc, profile, profile_for, TestDb};
 
@@ -17,7 +17,7 @@ async fn a_key_activates_one_account_and_the_admin_sees_who() {
     let made = reka_api::keys::create(&state.pool, 2, "Discord giveaway", Some(30), 3)
         .await
         .unwrap();
-    let alice = auth::open_session(
+    let alice = sessions::open_session(
         state,
         &profile_for("alice", "alice@example.com"),
         "Alice PC",
@@ -25,7 +25,7 @@ async fn a_key_activates_one_account_and_the_admin_sees_who() {
     )
     .await
     .unwrap();
-    let bob = auth::open_session(
+    let bob = sessions::open_session(
         state,
         &profile_for("bob", "bob@example.com"),
         "Bob Mac",
@@ -112,7 +112,7 @@ async fn wrong_keys_are_limited_and_expired_keys_stop_working() {
         return;
     };
     let state = &db.state;
-    let session = auth::open_session(state, &profile("c@example.com"), "PC", None)
+    let session = sessions::open_session(state, &profile("c@example.com"), "PC", None)
         .await
         .unwrap();
     for _ in 0..5 {

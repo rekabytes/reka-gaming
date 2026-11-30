@@ -5,13 +5,14 @@
 //! Every route is under `/v1` except `/health`.
 
 pub mod admin;
-pub mod auth;
 pub mod cli;
 pub mod config;
 pub mod devices;
 pub mod error;
 pub mod keys;
+pub mod oidc;
 pub mod sellers;
+pub mod sessions;
 
 use axum::http::{header, HeaderValue};
 use axum::routing::{get, post};
@@ -54,11 +55,11 @@ impl AppState {
 /// set (local development); otherwise the admin API is on `admin_router`.
 pub fn router(state: AppState) -> Router {
     let v1 = Router::new()
-        .route("/auth", get(auth::configuration))
-        .route("/auth/session", post(auth::exchange))
-        .route("/auth/refresh", post(auth::refresh))
-        .route("/auth/sign-out", post(auth::sign_out))
-        .route("/me", get(auth::me))
+        .route("/auth", get(sessions::configuration))
+        .route("/auth/session", post(sessions::exchange))
+        .route("/auth/refresh", post(sessions::refresh))
+        .route("/auth/sign-out", post(sessions::sign_out))
+        .route("/me", get(sessions::me))
         .route("/activate", post(keys::activate))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,

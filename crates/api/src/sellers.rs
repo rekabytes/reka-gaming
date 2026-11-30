@@ -19,9 +19,9 @@
 //! token (`reka_db::admin_token::issue_seller`), which never passes as an
 //! admin token.
 
-use crate::auth::{hash, now};
 use crate::error::ApiError;
 use crate::keys;
+use crate::sessions::hash;
 use crate::AppState;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
@@ -35,6 +35,7 @@ use axum::{Extension, Json, Router};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use reka_db::admin_token;
+use reka_db::time::now;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;

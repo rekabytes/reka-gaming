@@ -16,8 +16,8 @@
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use http_body_util::BodyExt;
-use reka_api::auth::Profile;
 use reka_api::config::Config;
+use reka_api::oidc::Profile;
 use reka_api::{router, AppState, MIGRATOR};
 use serde_json::Value;
 use sqlx::postgres::PgPoolOptions;

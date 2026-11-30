@@ -4,7 +4,7 @@
 mod support;
 
 use axum::http::StatusCode;
-use reka_api::auth;
+use reka_api::sessions;
 use serde_json::json;
 use support::{activate, admin, admin_login, call, me_request, on_pc, profile, TestDb, ADMIN_ENV};
 
@@ -21,7 +21,7 @@ async fn a_key_works_on_one_pc_and_a_second_pc_is_flagged() {
         .unwrap();
 
     // PC A signs in and redeems the key: it is bound to PC A.
-    let a = auth::open_session(state, &profile("d@example.com"), "PC A", Some(&pc_a))
+    let a = sessions::open_session(state, &profile("d@example.com"), "PC A", Some(&pc_a))
         .await
         .unwrap();
     let (status, body) = call(state, on_pc(activate(&a.access_token, &key[0].key), &pc_a)).await;
@@ -29,7 +29,7 @@ async fn a_key_works_on_one_pc_and_a_second_pc_is_flagged() {
     assert_eq!(body["device_blocked"], false);
 
     // The same account on PC B: signed in, activation known, but blocked.
-    let b = auth::open_session(state, &profile("d@example.com"), "PC B", Some(&pc_b))
+    let b = sessions::open_session(state, &profile("d@example.com"), "PC B", Some(&pc_b))
         .await
         .unwrap();
     let (status, body) = call(state, on_pc(me_request(&b.access_token), &pc_b)).await;
@@ -68,7 +68,7 @@ async fn a_copied_sign_in_ends_the_session_and_is_flagged() {
     };
     let state = &db.state;
     let pc_a = "a".repeat(64);
-    let session = auth::open_session(state, &profile("e@example.com"), "PC A", Some(&pc_a))
+    let session = sessions::open_session(state, &profile("e@example.com"), "PC A", Some(&pc_a))
         .await
         .unwrap();
     // The tokens sent from another PC, or with no PC at all.
@@ -97,7 +97,7 @@ async fn a_banned_account_is_locked_out_until_unbanned() {
     };
     let state = &db.state;
     let pc = "a".repeat(64);
-    let session = auth::open_session(state, &profile("f@example.com"), "PC", Some(&pc))
+    let session = sessions::open_session(state, &profile("f@example.com"), "PC", Some(&pc))
         .await
         .unwrap();
     let (_, body) = call(
@@ -137,7 +137,7 @@ async fn a_banned_account_is_locked_out_until_unbanned() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["code"], "account_banned");
     assert!(body["message"].as_str().unwrap().contains("Key shared"));
-    let refused = auth::open_session(state, &profile("f@example.com"), "PC", Some(&pc)).await;
+    let refused = sessions::open_session(state, &profile("f@example.com"), "PC", Some(&pc)).await;
     assert_eq!(refused.unwrap_err().failure.code, "account_banned");
     let (_, body) = call(state, admin("GET", "/admin/v1/users", &token, None)).await;
     assert_eq!(body["users"][0]["ban_reason"], "Key shared");

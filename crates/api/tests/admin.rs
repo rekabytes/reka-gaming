@@ -6,7 +6,7 @@ mod support;
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
-use reka_api::auth;
+use reka_api::sessions;
 use serde_json::json;
 use support::{activate, admin, admin_login, call, on_pc, profile, TestDb, ADMIN_ENV};
 use tower::ServiceExt;
@@ -70,7 +70,7 @@ async fn an_admin_signs_in_manages_keys_and_signs_out() {
     let made = body["keys"].as_array().unwrap().clone();
     assert_eq!(made.len(), 2);
     let first_id = made[0]["id"].as_i64().unwrap();
-    let user = auth::open_session(
+    let user = sessions::open_session(
         state,
         &profile("gamer@example.com"),
         "Gamer PC",
