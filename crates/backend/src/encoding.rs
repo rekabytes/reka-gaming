@@ -1,9 +1,10 @@
-//! Base64 for the two places that need it: a PowerShell `-EncodedCommand`
-//! payload, and the PKCE verifier and challenge of Reka Bytes sign-in.
+//! Base64 for three callers: the PowerShell `-EncodedCommand` payloads in
+//! `install` and `defender`, the cover-art data URLs in `catalog`, and the PKCE
+//! verifier and challenge of Reka Bytes sign-in.
 //!
-//! Hand-rolled rather than a crate because the app is offline-capable and both
-//! uses are small. Standard alphabet only; `base64url` maps the last two
-//! characters and drops padding, which is what RFC 7636 requires.
+//! Hand-rolled, so there is no extra crate for it. `base64` uses the standard
+//! alphabet with padding; `base64url` maps the last two characters and drops
+//! padding, which is what RFC 7636 requires.
 
 /// Standard base64, with padding.
 pub fn base64(bytes: &[u8]) -> String {
