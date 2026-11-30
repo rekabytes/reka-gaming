@@ -5,12 +5,13 @@
 //   node build.mjs           one-shot, minified
 //   node build.mjs --watch   rebuild on edit
 
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import process from "node:process";
 import * as esbuild from "esbuild";
 import svelte from "esbuild-svelte";
+import { contentHash, stampAssets } from "./stamp.mjs";
 
 const here = import.meta.dirname;
 const outdir = join(here, "dist");
@@ -65,6 +66,13 @@ try {
     process.on("SIGTERM", stop);
   } else {
     await Promise.all([esbuild.build(options), runTailwind(["--minify"])]);
+    // A new bundle needs a new URL, or browsers keep the old one. See stamp.mjs.
+    const hashes = {};
+    for (const name of ["app.css", "main.css", "main.js"]) {
+      hashes[name] = contentHash(await readFile(join(assets, name)));
+    }
+    const html = await readFile(join(here, "index.html"), "utf8");
+    await writeFile(join(outdir, "index.html"), stampAssets(html, hashes));
     console.log("admin pages built");
   }
 } catch (err) {

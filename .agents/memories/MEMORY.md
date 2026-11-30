@@ -1211,3 +1211,19 @@ exist again. Kept for the reasoning only.
   blocking pool". That is wrong: `async` only keeps the work off the main
   thread. Trust this note over that line.
 
+
+## Do not repeat: a fixed admin bundle under the old URL (2026-11-30)
+
+After v0.1.10 the admin still could not add a seller: the Sellers page had no
+Add form. The server and the live `/assets/main.js` were both correct. The
+browser was running the 0.1.9 bundle, because the asset names never change
+and Cloudflare sends `cache-control: max-age=14400` on them whatever
+reka-admin says. The old bundle routed `/sellers` to the seller home.
+
+- `crates/admin/frontend/stamp.mjs` now adds `?v=<sha256 prefix>` to each
+  `/assets/` link in `dist/index.html` on a one-shot build. index.html is
+  served `no-store`, so the new links always arrive.
+- When a user says a deployed UI fix "did nothing", compare what their
+  browser runs with what the server serves before reading code. Check the
+  asset's `cache-control` through the public hostname, not on rkb.
+- The site (`site/`) has the same 4-hour cache and no stamp yet.

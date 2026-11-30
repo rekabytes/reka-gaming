@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { toError, signedOut, isSellerPath } from "../src/lib/api.js";
+import { contentHash, stampAssets } from "../stamp.mjs";
 import { validateCreate, validateReason, alertText, who, expiry } from "../src/lib/format.js";
 
 test("a server failure keeps its message and next step", () => {
@@ -91,4 +92,16 @@ test("the admin's Sellers page is not the seller side (issue #17)", () => {
   assert.equal(isSellerPath("/seller"), true);
   assert.equal(isSellerPath("/seller/login"), true);
   assert.equal(isSellerPath("/seller/signed-out"), true);
+});
+
+test("each asset link gets the hash of its file, so a new build is a new URL", () => {
+  const html = '<link href="/assets/app.css" /><script src="/assets/main.js"></script><img src="/assets/logo.png">';
+  const out = stampAssets(html, { "app.css": "aaa111", "main.js": "bbb222" });
+  assert.equal(out, '<link href="/assets/app.css?v=aaa111" /><script src="/assets/main.js?v=bbb222"></script><img src="/assets/logo.png">');
+});
+
+test("the hash changes with the content and nothing else", () => {
+  assert.equal(contentHash("a"), contentHash("a"));
+  assert.notEqual(contentHash("a"), contentHash("b"));
+  assert.match(contentHash("a"), /^[0-9a-f]{12}$/);
 });
