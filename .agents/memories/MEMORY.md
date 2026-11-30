@@ -94,9 +94,10 @@ skill before touching download code.
   `{ workspace = true }`; `[workspace.package]` carries version, edition and
   rust-version. Do not pin a version inside a member.
 - 2026-11-25. There is no shared types package any more. The Svelte side reads the
-  JSON the Rust structs serialize, with `#[serde(rename_all = "camelCase")]` on both
-  `AppStatus` and `GameEntry`. Nothing enforces that the JS matches; `ts-rs` would,
-  and the user has not decided.
+  JSON the Rust structs serialize, with `#[serde(rename_all = "camelCase")]` on
+  each struct it sends, such as `AppStatus`. (`GameEntry` was one until #6 deleted
+  it on 2026-11-30.) Nothing enforces that the JS matches; `ts-rs` would, and the
+  user has not decided.
 - 2026-11-25. `Cargo.lock` and `target/` sit at the repo root.
 - 2026-11-25. Desktop shell is Tauri 2 + Svelte 5, chosen over Electron because the
   Rust core can own file work that the shell only starts.
@@ -276,8 +277,7 @@ skill before touching download code.
   drives the UI, `local_catalog.rs` reads the file (env override
   `REKA_CATALOG_FILE`). No folder change on the game page: it downloads into the
   onboarding library folder. `download_game` args are only `{id, folder, progress}`;
-  `open_provider_in_browser` and api_anything lookup are deleted from the app
-  (scripts/api-anything stays as a reference script).
+  `open_provider_in_browser` and api_anything lookup are deleted from the app.
 
 ## API crate (crates/api)
 
@@ -760,11 +760,15 @@ get a token from our own API), then handle 1..N files per link.
   dependency dropped. No server, no Postgres, no ports except dev 50101.
   SUPERSEDED later the same day: a new `crates/api` (accounts, keys, admin
   API) and Postgres came back. See "Accounts" and "Current state" below.
+  SCHEMA and GameEntry themselves were deleted in #6 on 2026-11-30; the crate
+  now holds only `account` and `admin_token`.
 - Games whose index links are only GoFile/MegaDB/etc. show "Reka cannot
   download this game yet." (14 of the top 100 on 2026-11-29). The only way to
   enable them now is a new resolver, not a pasted link.
-- scripts/api-anything is unrelated to the API server (old link helper);
-  left in place.
+- scripts/api-anything (old link helper, unrelated to the API server) was
+  deleted in the #6 dead-code removal on 2026-11-30, along with its 52 MB of
+  gitignored node_modules. That copy is not recoverable from git; only the three
+  tracked files are, from before 829c434.
 
 ## Decision: no Postgres until user features (2026-11-29)
 
