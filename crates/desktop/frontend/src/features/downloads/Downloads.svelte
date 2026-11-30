@@ -1,7 +1,7 @@
 <script>
   import Button from "../../lib/ui/Button.svelte";
-  import DownloadStatus from "./DownloadStatus.svelte";
-  import { downloads, downloadGame, cancelGame, isActive, formatSpeed } from "./jobs.svelte.js";
+  import DownloadStatus from "../../lib/DownloadStatus.svelte";
+  import { downloads, downloadGame, cancelGame, isActive, formatSpeed } from "../../lib/downloads.svelte.js";
 
   let { onBack } = $props();
   let jobs = $derived(Array.from(downloads.values()).reverse());

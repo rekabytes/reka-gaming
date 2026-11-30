@@ -8,7 +8,7 @@
   import Delayed from "../../lib/ui/Delayed.svelte";
   import { invoke } from "../../lib/ipc.js";
   import { report, toAppError } from "../../lib/errors.js";
-  import { cardsOf } from "../home/catalogShape.js";
+  import { cardsOf } from "../../lib/catalogShape.js";
   import { PAGE_SIZE, hasMore, appendWindow, makeGeneration } from "./paging.js";
 
   let { onOpenGame } = $props();

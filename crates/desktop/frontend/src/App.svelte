@@ -15,7 +15,7 @@
   import { stage } from "./lib/activation.js";
   import BottomNav from "./lib/ui/BottomNav.svelte";
   import { activeTab, showsNavbar, libraryBadge, navCollapsed } from "./lib/ui/tabs.js";
-  import { downloads, isActive } from "./features/downloads/jobs.svelte.js";
+  import { downloads, isActive } from "./lib/downloads.svelte.js";
 
   const theme = useTheme();
 

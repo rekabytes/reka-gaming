@@ -1,8 +1,8 @@
 <script>
   import Button from "../../lib/ui/Button.svelte";
   import StatusLine from "../../lib/ui/StatusLine.svelte";
-  import { downloads, downloadGame, cancelGame, isActive, jobKey } from "../downloads/jobs.svelte.js";
-  import DownloadStatus from "../downloads/DownloadStatus.svelte";
+  import { downloads, downloadGame, cancelGame, isActive, jobKey } from "../../lib/downloads.svelte.js";
+  import DownloadStatus from "../../lib/DownloadStatus.svelte";
 
   let { id, title, steamAppId, downloadReady, libraryFolder, onDownloads } = $props();
   let job = $derived(downloads.get(jobKey(id)));

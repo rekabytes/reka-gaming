@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { cardsOf } from "../src/features/home/catalogShape.js";
+import { cardsOf } from "../src/lib/catalogShape.js";
 import { Code } from "../src/lib/errors.js";
 
 /** assert.throws returns nothing; capture the thrown value instead. */

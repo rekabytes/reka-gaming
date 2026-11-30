@@ -3,7 +3,7 @@
 // header still showed a correct count. Normalise once, here, so no screen has to
 // remember the wire field name.
 
-import { Code, appError } from "../../lib/errors.js";
+import { Code, appError } from "./errors.js";
 
 /**
  * Turn a catalog payload into a plain array of cards.

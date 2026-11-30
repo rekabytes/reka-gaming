@@ -1,6 +1,6 @@
 import { SvelteMap } from "svelte/reactivity";
-import { Code, appError, report } from "../../lib/errors.js";
-import { invoke } from "../../lib/ipc.js";
+import { Code, appError, report } from "./errors.js";
+import { invoke } from "./ipc.js";
 
 export const downloads = new SvelteMap();
 
