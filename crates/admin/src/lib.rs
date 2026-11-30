@@ -26,9 +26,10 @@ use axum::Router;
 use config::Config;
 use reka_db::account::ApiFailure;
 use reka_db::admin_token;
+use reka_db::time::now;
 use serde_json::Value;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
@@ -85,13 +86,6 @@ pub fn router(state: AppState) -> Router {
             HeaderValue::from_static(CSP),
         ))
         .with_state(state)
-}
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 fn failure(status: StatusCode, code: &str, message: &str, action: &str) -> Response {

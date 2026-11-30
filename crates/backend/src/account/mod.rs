@@ -32,7 +32,8 @@ use self::client::{
 };
 use self::gate::{check, decide, required};
 use self::pkce::{challenge, random};
-use self::store::{forget, now, read, write, Stored};
+use self::store::{forget, read, write, Stored};
+use reka_db::time::now;
 use serde::Serialize;
 
 /// The Reka API. A release build sets `REKA_API_URL` at compile time; a dev
