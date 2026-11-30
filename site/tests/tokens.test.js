@@ -102,20 +102,20 @@ test("the site inherits palette values instead of restating them", async () => {
   const block = site.slice(at, site.indexOf("}", at) + 1);
   const local = declarations(block);
   // Names the palette already uses: site.css must not mention them at all.
-  for (const name of ["--bg", "--line", "--text", "--accent", "--accent-soft"]) {
+  for (const name of ["--bg", "--line", "--line-strong", "--radius", "--text", "--accent", "--accent-soft"]) {
     assert.equal(local[name], undefined, `${name} must come from tokens.css, not site.css`);
   }
   // Names only the site uses. Declaring them is right; restating a colour
   // literal is not, so each must point back at a palette token.
-  for (const [name, target] of [["--surface", "--color-surface"], ["--surface-2", "--color-line-soft"]]) {
+  for (const [name, target] of [
+    ["--surface", "--color-surface"],
+    ["--surface-2", "--color-line-soft"],
+    ["--dim", "--text-dim"],
+    ["--faint", "--text-faint"],
+    ["--glow", "--accent-glow"],
+  ]) {
     assert.equal(local[name], `var(${target})`, `${name} must alias the palette, not copy it`);
   }
-  // These are tuned apart from the app on purpose. If one is deleted by
-  // accident the page silently recolours, so pin the values that remain.
-  assert.equal(local["--line-strong"], "#2c3346");
-  assert.equal(local["--dim"], "#a6afc2");
-  assert.equal(local["--faint"], "#6b7488");
-  assert.equal(local["--radius"], "14px");
 });
 
 test("the admin image can resolve the token import it copies", async () => {
