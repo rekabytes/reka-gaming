@@ -3,6 +3,9 @@
   import Button from "../../lib/ui/Button.svelte";
   import Select from "../../lib/ui/Select.svelte";
   import Field from "../../lib/ui/Field.svelte";
+  import StatusLine from "../../lib/ui/StatusLine.svelte";
+  import ErrorNote from "../../lib/ui/ErrorNote.svelte";
+  import Delayed from "../../lib/ui/Delayed.svelte";
 
   // Step 2: which drive games go on. The list comes from the backend, so this
   // never guesses a drive letter or a mount point. Choosing "Type a path…" or
