@@ -2,7 +2,7 @@
    download page. Change a colour here and nowhere else.
 
    That claim is checked, not hoped for: neither frontend's app.css contains a
-   colour literal any more, and tests/tokens.test.js fails if one reappears.
+   colour literal any more, and site/tests/tokens.test.js fails if one reappears.
 
    Tailwind v4 reads @theme through an @import, so both frontends import this
    file and get utilities (bg-surface, text-dim, border-line) with no config
@@ -15,11 +15,13 @@
    desktop's app.css, being app layout and app timing rather than palette. The
    admin and the site use none of them.
 
-   The page also tunes some values apart from the app, and declares them in its
-   own :root: --line-strong, --dim, --faint and --glow (quieter text, a wider
-   glow), --radius at 14px against the app's 12px, plus --surface and
-   --surface-2 as aliases back into the palette, and --discord and --ease which
-   are not palette at all. Everything else in site.css is inherited.
+   The page declares five values of its own that differ from this palette:
+   --dim, --faint and --glow all matched it until the page redesign 8e592f5
+   moved them, --radius is new there at 14px against 12px, and --line-strong
+   sits one lower than --color-line-strong in two of its three bytes. No commit
+   says why. Until the owner decides, read them as unresolved drift, not as
+   intent: see site/public/site.css. --surface and --surface-2 alias back into
+   the palette, and --discord and --ease are not palette at all.
 
    site.css still holds 20 colour literals of its own outside :root. Those are
    page decoration, gradients and scrims tuned per element, not palette; the

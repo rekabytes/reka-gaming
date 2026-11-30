@@ -6,10 +6,18 @@
      ignores Tailwind's @theme, hence the generated file rather than an import
      of the source.
 
-     Inherited: --bg, --line, --text, --accent, --accent-soft, --surface and
-     --surface-2 below. Kept local because this page is a marketing surface and
-     was tuned apart from the app on purpose. tests/tokens.test.js fails if an
-     inherited value drifts, and lists these so the difference stays a choice. */
+     Inherited: --bg, --line, --text, --accent, --accent-soft, and --surface and
+     --surface-2 below as aliases. site/tests/tokens.test.js fails if an
+     inherited value drifts.
+
+     The five values here are NOT a recorded decision. --dim, --faint and
+     --glow held the app's own values until the page redesign 8e592f5 moved
+     them; --radius appeared there at 14px; --line-strong is #2c3346 where the
+     palette says #2d3446, one lower in two of its three bytes, which reads
+     more like a mistyped copy than a choice. No commit explains any of them.
+     They are kept as they are so this refactor changes no appearance. Picking
+     a value for each is a separate call for the owner: matching the app would
+     darken body text and take the corners from 14px to 12px. */
   --surface: var(--color-surface);
   --surface-2: var(--color-line-soft);
 

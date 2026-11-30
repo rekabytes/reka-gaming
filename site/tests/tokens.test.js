@@ -118,6 +118,38 @@ test("the site inherits palette values instead of restating them", async () => {
   assert.equal(local["--radius"], "14px");
 });
 
+test("the admin image can resolve the token import it copies", async () => {
+  const docker = await read("crates/admin/Dockerfile");
+  const css = await read("crates/admin/frontend/src/app.css");
+  const link = css.match(/@import\s+"((?:\.\.\/)+)design\/tokens\.css"/);
+  assert.ok(link, "admin app.css no longer imports design/tokens.css");
+
+  // Resolve the import the way the image build would, and require the COPY to
+  // put design/ exactly there. A plain "contains COPY design" assertion would
+  // pass after a WORKDIR or path change that still breaks the build.
+  const workdir = docker.match(/^WORKDIR\s+(\S+)/m);
+  const copy = docker.match(/^COPY\s+design\s+(\/\S+)/m);
+  assert.ok(workdir, "no WORKDIR in the admin Dockerfile");
+  assert.ok(
+    copy,
+    "the pages stage must COPY design/ somewhere: app.css reaches outside the frontend folder",
+  );
+  const up = (link[1].match(/\.\.\//g) || []).length;
+  // app.css sits in <WORKDIR>/src, so the import walks up from there.
+  const from = `${workdir[1]}/src`.split("/");
+  for (let n = 0; n < up; n += 1) from.pop();
+  const want = `${from.join("/")}/design`;
+  assert.equal(
+    copy[1].replace(/\/$/, ""),
+    want,
+    `design/ is copied to ${copy[1]}, but app.css resolves the import at ${want}`,
+  );
+  assert.ok(
+    docker.indexOf("COPY design") < docker.indexOf("RUN node build.mjs"),
+    "design/ must be copied before the pages build runs",
+  );
+});
+
 test("the page links the generated palette before its own", async () => {
   const html = await read("site/public/index.html");
   const at = html.indexOf("/tokens.css");

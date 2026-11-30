@@ -58,7 +58,7 @@ ${derived}
 `;
 }
 
-// Only the CLI runs on import; tests/tokens.test.js imports render() and must
+// Only the CLI runs on import; site/tests/tokens.test.js imports render() and must
 // not rewrite files as a side effect.
 if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
   const check = process.argv.includes("--check");
