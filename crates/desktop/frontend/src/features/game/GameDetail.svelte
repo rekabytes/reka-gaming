@@ -79,7 +79,6 @@
       {#if detail && !loading}
         <Button onclick={showDownloadOptions}>Download options</Button>
       {/if}
-      <Button variant="ghost" onclick={onDownloads}>Downloads</Button>
     </div>
   </div>
 

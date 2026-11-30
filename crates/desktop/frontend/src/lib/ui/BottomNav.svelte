@@ -22,7 +22,7 @@
       >
         <span class="glyph">
           <Icon name={tab.icon} size={18} strokeWidth={active === tab.key ? 2.2 : 1.8} />
-          {#if tab.key === "library" && badge}
+          {#if tab.key === "downloads" && badge}
             <span class="bubble">{badge}</span>
           {/if}
         </span>
