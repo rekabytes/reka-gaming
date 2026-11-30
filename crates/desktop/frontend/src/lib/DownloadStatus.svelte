@@ -2,16 +2,10 @@
   import ErrorNote from "./ui/ErrorNote.svelte";
   import StatusLine from "./ui/StatusLine.svelte";
   import SpeedGraph from "./ui/SpeedGraph.svelte";
+  import { bytes } from "./format.js";
   import { formatSpeed, etaOf } from "./downloads.svelte.js";
 
   let { job, compact = false } = $props();
-
-  function formatBytes(bytes) {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
-    if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-    return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-  }
 
   let percent = $derived.by(() => {
     const p = job?.progress;
@@ -36,7 +30,7 @@
   <div class="stats">
     <span class="stat-main">
       {#if percent !== null}<span class="pct">{percent.toFixed(0)}%</span>{/if}
-      {formatBytes(p.bytesWritten)}{p.totalBytes ? ` of ${formatBytes(p.totalBytes)}` : ""}
+      {bytes(p.bytesWritten)}{p.totalBytes ? ` of ${bytes(p.totalBytes)}` : ""}
     </span>
     <span class="stat-speed">{formatSpeed(job.speed)}</span>
     {#if etaOf(job)}<span class="stat-eta">{etaOf(job)}</span>{/if}

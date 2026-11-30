@@ -7,6 +7,7 @@
   import { invoke } from "../../lib/ipc.js";
   import { report, toAppError } from "../../lib/errors.js";
   import { useCover } from "../../lib/covers.svelte.js";
+  import { bytes } from "../../lib/format.js";
 
   let { id, libraryFolder, onDownloads, onBack } = $props();
 
@@ -51,11 +52,6 @@
     title: detail?.title ?? "",
   }));
 
-  function bytes(n) {
-    if (!n) return "";
-    const gb = n / 1024 ** 3;
-    return gb >= 1 ? `${gb.toFixed(1)} GB` : `${(n / 1024 ** 2).toFixed(0)} MB`;
-  }
 
   let specs = $derived.by(() => {
     const r = detail?.requirements;

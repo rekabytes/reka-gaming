@@ -1,6 +1,7 @@
 <script>
   import Button from "../../lib/ui/Button.svelte";
   import DownloadStatus from "../../lib/DownloadStatus.svelte";
+  import { bytes } from "../../lib/format.js";
   import { downloads, downloadGame, cancelGame, isActive, formatSpeed } from "../../lib/downloads.svelte.js";
 
   let { onBack } = $props();
@@ -19,12 +20,6 @@
     failed: "Failed",
     cancelled: "Cancelled",
   };
-
-  function formatBytes(bytes) {
-    if (!bytes) return "";
-    if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-    return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-  }
 
   function finishedLabel(job) {
     if (!job.finishedAt) return "";
@@ -104,7 +99,7 @@
               <p class="history-meta">
                 {#if job.state === "saved"}
                   {job.extracted ? "Installed" : "Saved"}
-                  {#if job.totalBytes}· {formatBytes(job.totalBytes)}{/if}
+                  {#if job.totalBytes}· {bytes(job.totalBytes)}{/if}
                   · <span class="history-path">{job.path}</span>
                 {:else if job.state === "cancelled"}
                   You cancelled this download. Partial files were removed.

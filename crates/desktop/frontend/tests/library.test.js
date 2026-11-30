@@ -1,7 +1,7 @@
 // The Library list and the banner's pick.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { libraryItems, featured, formatBytes } from "../src/features/library/library.js";
+import { libraryItems, featured } from "../src/features/library/library.js";
 
 const saved = [
   { path: "/g/Old", title: "Old", totalBytes: 2 * 1024 ** 3, extracted: true, id: "old", finishedAt: 100 },
@@ -34,9 +34,13 @@ test("the banner shows the newest playable download", () => {
   assert.equal(featured([]), null);
 });
 
-test("sizes read in MB or GB", () => {
-  assert.equal(formatBytes(0), "");
-  assert.equal(formatBytes(2 * 1024 ** 3), "2.0 GB");
+test("a listed game carries its size, and none when the job has no size", () => {
+  // The formatter itself is tested in format.test.js. What this page owns is
+  // the choice to leave an unknown size blank rather than print "0 B".
+  const items = libraryItems([{ path: "/g/Z", title: "Z", id: "z", totalBytes: 2 * 1024 ** 3 }], [], new Map());
+  assert.equal(items[0].size, "2.0 GB");
+  const unknown = libraryItems([{ path: "/g/U", title: "U", id: "u" }], [], new Map());
+  assert.equal(unknown[0].size, "");
 });
 
 // --- where a download's appId comes from (issue #15) ------------------------

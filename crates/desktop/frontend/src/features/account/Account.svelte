@@ -14,6 +14,7 @@
   import Badge from "../../lib/ui/Badge.svelte";
   import StatusLine from "../../lib/ui/StatusLine.svelte";
   import Delayed from "../../lib/ui/Delayed.svelte";
+  import { bytes, GB } from "../../lib/format.js";
   import { invoke } from "../../lib/ipc.js";
   import { pickFolder } from "../../lib/folderPicker.js";
   import { report, toAppError } from "../../lib/errors.js";
@@ -129,10 +130,13 @@
     }
   }
 
+  // A large game plus its extraction needs tens of GB. Warn before the user
+  // commits to a drive that cannot hold it.
+  const LOW_FREE = 30 * GB;
+
   let freeText = $derived.by(() => {
     if (typeof freeBytes !== "number") return "";
-    const gib = freeBytes / 1024 ** 3;
-    return gib >= 1 ? `${gib.toFixed(0)} GB free` : `${(freeBytes / 1024 ** 2).toFixed(0)} MB free`;
+    return `${bytes(freeBytes)} free`;
   });
 </script>
 
@@ -191,8 +195,8 @@
           <h2>Library folder</h2>
           <p class="value">{libraryFolder || "Not chosen yet"}</p>
           {#if freeText}
-            <p class="dim" class:low={freeBytes < 30 * 1024 ** 3}>
-              {freeText}{freeBytes < 30 * 1024 ** 3 ? " — low, games may not fit" : ""}
+            <p class="dim" class:low={freeBytes < LOW_FREE}>
+              {freeText}{freeBytes < LOW_FREE ? " — low, games may not fit" : ""}
             </p>
           {/if}
         </div>
