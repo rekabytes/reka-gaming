@@ -5,43 +5,29 @@
   import Button from "../../lib/ui/Button.svelte";
   import Skeleton from "../../lib/ui/Skeleton.svelte";
   import Delayed from "../../lib/ui/Delayed.svelte";
-  import { requestCover, coverFor, hasCover, onCovers } from "../../lib/covers.js";
+  import { useCover } from "../../lib/covers.svelte.js";
   import { sourceLabel } from "./library.js";
 
   let { item, busy = false, onPlay, onOpen = null } = $props();
 
-  let art = $state(null);
-  let logo = $state(null);
-  let settled = $state(false);
-
-  $effect(() => {
-    const { appId, title } = item;
-    settled = false;
-    requestCover(appId, "hero", title);
-    requestCover(appId, "logo", title);
-    const read = () => {
-      art = hasCover(appId, "hero", title) ? coverFor(appId, "hero", title) : null;
-      logo = hasCover(appId, "logo", title) ? coverFor(appId, "logo", title) : null;
-      settled = hasCover(appId, "hero", title);
-    };
-    read();
-    return onCovers(read);
-  });
+  // Steam's own composition: a logo-free backdrop plus a transparent logo over it.
+  const art = useCover(() => ({ appId: item.appId, kind: "hero", title: item.title }));
+  const logo = useCover(() => ({ appId: item.appId, kind: "logo", title: item.title }));
 </script>
 
 <section class="banner">
   <div class="art">
-    {#if art}
-      <img src={art} alt="" />
-    {:else if !settled}
-      <Delayed when={!settled}><Skeleton fill radius="0" /></Delayed>
+    {#if art.src}
+      <img src={art.src} alt="" />
+    {:else if !art.settled}
+      <Delayed when={!art.settled}><Skeleton fill radius="0" /></Delayed>
     {/if}
     <span class="scrim" aria-hidden="true"></span>
   </div>
   <div class="body">
     <span class="eyebrow">{item.added ? "Recently added" : "In your library"}</span>
-    {#if logo}
-      <img class="logo" src={logo} alt={item.title} />
+    {#if logo.src}
+      <img class="logo" src={logo.src} alt={item.title} />
     {:else}
       <h2>{item.title}</h2>
     {/if}

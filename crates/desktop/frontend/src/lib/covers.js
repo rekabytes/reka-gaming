@@ -22,9 +22,13 @@ const listeners = new Set();
 
 const KINDS = new Set(["header", "hero", "logo"]);
 
-function key(appId, kind, title) {
-  // appId is unambiguous; a title key is the fallback for index entries
-  // with no appId (the backend resolves it via official Steam search).
+/**
+ * The queue's entry for one asset. appId is unambiguous; a title key is the
+ * fallback for index entries with no appId (the backend resolves it via official
+ * Steam search). Exported because getting this wrong shows another game's art,
+ * which this queue has done before.
+ */
+export function coverKey(appId, kind, title) {
   return appId ? `${appId}:${kind}` : `t:${String(title).trim().toLowerCase()}:${kind}`;
 }
 
@@ -38,18 +42,29 @@ export function onCovers(fn) {
 }
 
 export function coverFor(appId, kind = "header", title = "") {
-  return done.get(key(appId, kind, title));
+  return done.get(coverKey(appId, kind, title));
 }
 
 export function hasCover(appId, kind = "header", title = "") {
-  return done.has(key(appId, kind, title));
+  return done.has(coverKey(appId, kind, title));
+}
+
+/**
+ * True when there is anything worth asking for: an id or a title, and a kind the
+ * queue knows. The single owner of that rule, so covers.svelte.js can fall back
+ * at the right moment without repeating it and drifting. A wrong kind answers
+ * false rather than queueing a request that could never be read back.
+ */
+export function shouldAsk(appId, kind, title) {
+  const name = typeof title === "string" ? title.trim() : "";
+  return Boolean((appId || name) && KINDS.has(kind));
 }
 
 /** Ask for a game's art by appId, or by title when the index has no appId. */
 export function requestCover(appId, kind = "header", title = "") {
   const name = typeof title === "string" ? title.trim() : "";
-  if ((!appId && !name) || !KINDS.has(kind)) return;
-  const k = key(appId, kind, name);
+  if (!shouldAsk(appId, kind, name)) return;
+  const k = coverKey(appId, kind, name);
   if (done.has(k) || queue.some((job) => job.k === k)) return;
   queue.push({ k, appId: appId || 0, kind, title: name });
   drain();

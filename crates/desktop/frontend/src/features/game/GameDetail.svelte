@@ -6,15 +6,13 @@
   import Delayed from "../../lib/ui/Delayed.svelte";
   import { invoke } from "../../lib/ipc.js";
   import { report, toAppError } from "../../lib/errors.js";
-  import { requestCover, coverFor, hasCover, onCovers } from "../../lib/covers.js";
+  import { useCover } from "../../lib/covers.svelte.js";
 
   let { id, libraryFolder, onDownloads, onBack } = $props();
 
   let detail = $state(null);
   let loading = $state(true);
   let error = $state(null);
-  let art = $state(null);
-  let logo = $state(null);
   let showAllReviews = $state(false);
   let downloadHeading = $state(null);
 
@@ -42,23 +40,16 @@
   });
 
   // Same appId as the card, but the wide asset for a full-width banner.
-  $effect(() => {
-    const app = detail?.steamAppId;
-    const title = detail?.title ?? "";
-    if (!app && !title) {
-      art = null;
-      logo = null;
-      return;
-    }
-    requestCover(app, "hero", title);
-    requestCover(app, "logo", title);
-    const read = () => {
-      if (hasCover(app, "hero", title)) art = coverFor(app, "hero", title);
-      if (hasCover(app, "logo", title)) logo = coverFor(app, "logo", title);
-    };
-    read();
-    return onCovers(read);
-  });
+  const art = useCover(() => ({
+    appId: detail?.steamAppId,
+    kind: "hero",
+    title: detail?.title ?? "",
+  }));
+  const logo = useCover(() => ({
+    appId: detail?.steamAppId,
+    kind: "logo",
+    title: detail?.title ?? "",
+  }));
 
   function bytes(n) {
     if (!n) return "";
@@ -102,8 +93,8 @@
     <ErrorNote {error} onRetry={load} retryLabel="Retry" />
   {:else if detail}
     <section class="hero">
-      <div class="art" class:ready={!!art}>
-        {#if art}<img src={art} alt="" />{/if}
+      <div class="art" class:ready={!!art.src}>
+        {#if art.src}<img src={art.src} alt="" />{/if}
         <span class="scrim" aria-hidden="true"></span>
       </div>
       <div class="head">
@@ -112,8 +103,8 @@
           {#if detail.online}<span class="pill net">Online</span>{/if}
           {#if detail.dlc}<span class="pill dlc">Includes DLC</span>{/if}
         </div>
-        {#if logo}
-          <img class="logo" src={logo} alt={detail.title} />
+        {#if logo.src}
+          <img class="logo" src={logo.src} alt={detail.title} />
         {:else}
           <h1>{detail.title}</h1>
         {/if}

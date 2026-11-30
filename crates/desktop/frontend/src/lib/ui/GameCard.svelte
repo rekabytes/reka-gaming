@@ -1,32 +1,17 @@
 <script>
   // A catalog card. Art arrives from the rate-limited cover queue; until then a
   // neutral placeholder holds the exact space so the row never reflows.
-  import { requestCover, coverFor, hasCover, onCovers } from "../covers.js";
+  import { useCover } from "../covers.svelte.js";
   import Skeleton from "./Skeleton.svelte";
   import Delayed from "./Delayed.svelte";
 
   let { game, onOpen = null } = $props();
 
-  let src = $state(null);
-  let settled = $state(false);
-
-  $effect(() => {
-    const app = game.steamAppId;
-    const title = game.title;
-    if (!app && !title) {
-      settled = true;
-      return;
-    }
-    requestCover(app, "header", title);
-    const read = () => {
-      if (hasCover(app, "header", title)) {
-        src = coverFor(app, "header", title);
-        settled = true;
-      }
-    };
-    read();
-    return onCovers(read);
-  });
+  const cover = useCover(() => ({
+    appId: game.steamAppId,
+    kind: "header",
+    title: game.title,
+  }));
 
   let initials = $derived(
     game.title
@@ -39,13 +24,13 @@
 </script>
 
 <button class="card" type="button" onclick={() => onOpen?.(game)}>
-  <div class="art" class:ready={!!src}>
-    {#if src}
-      <img {src} alt="" loading="lazy" decoding="async" />
+  <div class="art" class:ready={!!cover.src}>
+    {#if cover.src}
+      <img src={cover.src} alt="" loading="lazy" decoding="async" />
     {:else}
       <span class="fallback" aria-hidden="true">{initials}</span>
       <!-- Cached covers settle at once; only a slow cover gets a skeleton. -->
-      {#if !settled}<Delayed when={!settled}><Skeleton fill radius="0" /></Delayed>{/if}
+      {#if !cover.settled}<Delayed when={!cover.settled}><Skeleton fill radius="0" /></Delayed>{/if}
     {/if}
     <span class="scrim" aria-hidden="true"></span>
 

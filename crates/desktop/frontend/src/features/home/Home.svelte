@@ -12,7 +12,7 @@
   import Delayed from "../../lib/ui/Delayed.svelte";
   import { invoke } from "../../lib/ipc.js";
   import { report, toAppError } from "../../lib/errors.js";
-  import { requestCover, coverFor, hasCover, onCovers } from "../../lib/covers.js";
+  import { useCover } from "../../lib/covers.svelte.js";
   import { rows, PAGE_SIZE } from "./rows.js";
   import { cardsOf } from "../../lib/catalogShape.js";
 
@@ -25,8 +25,6 @@
   let sections = $state(cached?.sections ?? []);
 
   let heroIndex = $state(0);
-  let heroSrc = $state(null);
-  let heroLogo = $state(null);
 
   async function load() {
     loading = true;
@@ -69,25 +67,18 @@
   let hero = $derived(sections[0]?.games?.[heroIndex] ?? null);
   let heroCount = $derived(Math.min(sections[0]?.games?.length ?? 0, 8));
 
-  $effect(() => {
-    const app = hero?.steamAppId;
-    const title = hero?.title ?? "";
-    if (!app && !title) {
-      heroSrc = null;
-      heroLogo = null;
-      return;
-    }
-    // Steam's own composition: a logo-free backdrop plus a transparent logo.
-    // The 2x hero keeps a full-width banner sharp.
-    requestCover(app, "hero", title);
-    requestCover(app, "logo", title);
-    const read = () => {
-      heroSrc = hasCover(app, "hero", title) ? coverFor(app, "hero", title) : null;
-      heroLogo = hasCover(app, "logo", title) ? coverFor(app, "logo", title) : null;
-    };
-    read();
-    return onCovers(read);
-  });
+  // Steam's own composition: a logo-free backdrop plus a transparent logo.
+  // The 2x hero keeps a full-width banner sharp.
+  const heroArt = useCover(() => ({
+    appId: hero?.steamAppId,
+    kind: "hero",
+    title: hero?.title ?? "",
+  }));
+  const heroLogo = useCover(() => ({
+    appId: hero?.steamAppId,
+    kind: "logo",
+    title: hero?.title ?? "",
+  }));
 
   function step(delta) {
     if (heroCount === 0) return;
@@ -131,14 +122,14 @@
   {:else}
     {#if hero}
       <section class="hero">
-        <div class="hero-art" class:ready={!!heroSrc}>
-          {#if heroSrc}<img src={heroSrc} alt="" />{/if}
+        <div class="hero-art" class:ready={!!heroArt.src}>
+          {#if heroArt.src}<img src={heroArt.src} alt="" />{/if}
           <span class="hero-scrim" aria-hidden="true"></span>
         </div>
         <div class="hero-body">
           {#if hero.online}<span class="pill">Online</span>{/if}
-          {#if heroLogo}
-            <img class="hero-logo" src={heroLogo} alt={hero.title} />
+          {#if heroLogo.src}
+            <img class="hero-logo" src={heroLogo.src} alt={hero.title} />
           {:else}
             <h1>{hero.title}</h1>
           {/if}
