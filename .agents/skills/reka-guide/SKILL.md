@@ -5,62 +5,87 @@ description: Reka Gaming project guide - layout, ports, Rust dependencies, relea
 
 # Reka Gaming guide
 
-Verified against the repo on 2026-11-25. Updated 2026-11-29 when the API
-server and the catalog file were removed. Every port, version and command below
-was read from the manifests or executed. If code changes, re-verify before
-trusting this file.
+Verified against the repo on 2026-12-01. Every port, version and command was
+read from the code, a manifest or a workflow. If code changes, re-verify
+before trusting this file. Earlier claims that there is "no server" are
+superseded: `crates/api`, `crates/admin` and `site/` arrived with the accounts
+work (see docs/accounts.md and docs/self-hosting.md).
 
 ## Layout
 
-Cargo workspace, three crates. Everything runs on the user's machine; there is
-no server.
+Cargo workspace, five crates. The desktop app runs on the user's machine; the
+api, admin console and download page run on the server.
 
-| Crate | Job |
+| Path | Job |
 | --- | --- |
-| crates/desktop | Tauri 2 shell + Svelte 5 frontend |
-| crates/backend | catalog fetch, download, extract, runtimes, install |
-| crates/db | account and admin-token types shared by the API and the app, plus the SQL migrations. No driver. |
+| crates/desktop | Tauri 2 shell + Svelte 5 frontend (Ascendara-style app) |
+| crates/backend | catalog fetch, download, extract, runtimes, install, sign-in client |
+| crates/db | account types shared by api and app, `time::now()`, SQL migrations. No driver. |
+| crates/api | the server: Reka Bytes sign-in, sessions, activation keys, sellers, admin API. Axum + sqlx + Postgres. |
+| crates/admin | admin console: Svelte pages + a server forwarding `/api/admin/v1` to reka-api:50110 |
+| site/ | the public download page, static files served by nginx, no build step |
 
-The game list and every download link come from the public game index at
+Dependency direction: desktop -> backend -> db; api -> db; admin -> db, and
+admin reaches api over HTTP only. The desktop never links the api crate.
+
+The game list and download links come from the public game index at
 https://api.ascendara.app/json/v2/games (see .agents/memories/catalog-api.md).
 
 Other paths that matter:
 
-- docs/downloads.md and .agents/skills/reka-downloads/SKILL.md - how a share
+- docs/accounts.md - sign-in flow, key activation, local dev server commands.
+- docs/self-hosting.md - the three containers, secrets, nginx, updates.
+- docs/downloads.md + .agents/skills/reka-downloads/SKILL.md - how a share
   link becomes a download. Read the skill before touching download code.
-- .github/workflows/ci.yml - rustfmt, clippy with -D warnings and tests on
-  macOS and Windows, plus frontend tests, on every push to main and every PR.
-- .github/workflows/release.yml - tag v* builds the desktop installers (macOS
-  universal .dmg, Windows -setup.exe and .msi) and attaches them to the release.
+- .agents/skills/reka-release/SKILL.md - what "release new tag" means,
+  including the rkb redeploy. Read it before tagging.
+- .github/workflows/ci.yml - rustfmt; clippy -D warnings and cargo test on
+  macOS and Windows; frontend tests and builds on Ubuntu.
+- .github/workflows/release.yml - tag v* builds the desktop installers, the
+  two Docker images and the signed updater files. See Releases.
 - .agents/memories/MEMORY.md - decisions and traps. Read before editing.
+- .agents/memories/MEMORY-log.md - dated notes per feature. Read the section
+  for the area you change.
 
 ## Ports
 
 | Service | Port | Where it is set |
 | --- | --- | --- |
+| reka-api public | 50100 | BIND_ADDR default in crates/api/src/config.rs, EXPOSE in crates/api/Dockerfile |
+| reka-api admin (internal, never published) | 50110 | ADMIN_BIND_ADDR in crates/api/src/config.rs |
+| reka-admin console | 50105 | BIND_ADDR default in crates/admin/src/main.rs, Dockerfile |
+| site (nginx) | 50106 | docs/self-hosting.md; nginx maps it to the public domain |
 | Desktop dev frontend | 50101 | PORT in crates/desktop/frontend/build.mjs, devUrl in tauri.conf.json |
+| App sign-in loopback callback | 50102-50104 | `PORTS` in crates/backend/src/account/mod.rs |
 
 The desktop production build loads frontend/dist from disk; 50101 is dev only.
+The callback ports are where the app's browser sign-in lands on the user's own
+machine. The api refuses any callback that is not http loopback on
+/oauth/callback.
 
 ## Rust dependencies (locked versions)
 
-Workspace (root Cargo.toml): serde 1.0.229, serde_json 1.0, ureq 3.5.2,
-zip 9.8.2 (deflate only), url =2.5.9, percent-encoding =2.3.2,
-tauri-plugin-dialog 2.8.4.
+Workspace (root Cargo.toml, version 0.1.12): serde 1.0.229, serde_json 1.0,
+ureq 3.5.2, zip 9.8.2 (deflate only), url 2.5.9, percent-encoding 2.3.2,
+tauri-plugin-dialog 2.8.4, tauri-plugin-updater 2.14.1.
 
-- reka-desktop: tauri 2.12.7, tauri-build 2.7.6.
+- reka-desktop: tauri 2.12.7, tauri-build 2.7.6, tauri-plugin-updater.
 - reka-backend: ureq (blocking HTTP, https_only, redirects handled manually),
   zip, unrar 0.5.8 (unrar_sys compiles the UnRAR C++ in build.rs; needs a C++
-  toolchain, works on macOS arm64), url, percent-encoding.
+  toolchain, works on macOS arm64), url, percent-encoding, libc (cfg(unix)).
 - reka-db: serde only.
+- reka-api: axum 0.8.9, tokio 1.52, sqlx 0.8 (postgres, rustls),
+  openidconnect 4.0.1, reqwest 0.12.28.
+- reka-admin: axum 0.8.9, tokio 1.52, reqwest 0.12.28. No database driver;
+  it forwards to reka-api.
 
-Frontend (crates/desktop/frontend/package.json): svelte 5.59.1, esbuild 0.28.2,
-esbuild-svelte 0.9.5, tailwindcss 4.3.5. No Vite, no TypeScript. build.mjs is
-the only Node build script.
+Frontend (both frontends' package.json): svelte 5.59.1, esbuild 0.28.2,
+esbuild-svelte 0.9.5, tailwindcss and @tailwindcss/cli 4.3.5. No Vite, no
+TypeScript. Each frontend's build.mjs is the only Node build script.
 
 Rules when adding deps: pin in [workspace.dependencies] if two crates use it;
-HTTP in backend is ureq (blocking, inside spawn_blocking). Do not add an async
-runtime to reka-backend.
+blocking HTTP in backend is ureq, inside spawn_blocking. Do not add an async
+runtime to reka-backend; tokio belongs to api and admin only.
 
 ## Run locally
 
@@ -73,47 +98,41 @@ error path working):
 
     cd crates/desktop/frontend && node build.mjs --watch   # serves :50101
 
+API server, against the local Homebrew Postgres (database `reka`, plus the
+issuer settings; full list in docs/accounts.md):
+
+    DATABASE_URL=postgres://localhost/reka \
+    REKA_AUTH_ISSUER=https://auth.reka-bytes.my/api/auth \
+    REKA_AUTH_CLIENT_ID=<client id> cargo run -p reka-api
+
+Admin console forwards to it: `BACKEND_URL=http://localhost:50100 cargo run -p
+reka-admin`. Production shape is the three containers in
+compose.production.yaml; see docs/self-hosting.md.
+
 ## Releases
 
-Modelled on Hibiscus' release-desktop.yml. To release:
+Full procedure with the rkb deploy steps: .agents/skills/reka-release/SKILL.md.
+Summary:
 
-1. Bump "version" in crates/desktop/tauri.conf.json and the workspace version in
-   Cargo.toml, then run cargo check so Cargo.lock follows.
-2. Commit on main and wait for ci to pass.
-3. Tag and push:
+1. Bump "version" in crates/desktop/tauri.conf.json and the workspace version
+   in Cargo.toml, then cargo check so Cargo.lock follows.
+2. Commit on main and wait for CI to pass.
+3. `git tag vX.Y.Z && git push origin vX.Y.Z`. Do not create the release on the
+   Releases page by hand.
 
-       git tag v0.1.1 && git push origin v0.1.1
+Jobs: verify (tag matches both versions and is on main), macos (universal
+.dmg) and windows (-setup.exe, .msi) build the installers; api-test runs the
+API's Postgres tests on a postgres:17 service; image pushes
+`ghcr.io/rekabytes/reka-api` and `ghcr.io/rekabytes/reka-admin` as X.Y.Z,
+X.Y and latest; provenance attests the files; sign_updates signs with the
+Tauri updater key and writes latest.json, which installed apps read to update
+themselves; publish attaches everything to the release once both images are
+pushed. Builds are not code-signed, so Gatekeeper and SmartScreen warn on first
+launch. A manual run builds the branch it starts from, keeps artifacts for
+5 days, builds the image without pushing, and publishes nothing.
 
-4. Wait for the run. It publishes the release with the files attached. Do not
-   use "Draft a new release" on GitHub: that makes a second, empty release on
-   the same tag.
-
-release.yml stops before building when the tag is not vX.Y.Z, when it does not
-match both versions, or when the commit is not on main. Each OS builds in its own
-job: macos-15 makes the universal .dmg, and windows-latest makes the setup .exe
-and the .msi. Each job writes its files under fixed names
-(reka-gaming-<target>...) with a SHA-256 receipt. The provenance job checks the
-receipts, signs the files with actions/attest, and writes SHA256SUMS. The publish
-job publishes the release with a download table, once the image job has pushed
-`ghcr.io/rekabytes/reka-api` (X.Y.Z, X.Y, latest). The image job runs after
-api-test, which runs the API's Postgres tests against a postgres:17 service.
-If a release already exists on
-the tag with no files (made by hand), the publish job fills and publishes that
-one. It stops
-when the tag has two releases, or when the release is published and already has
-files.
-
-A manual run builds whatever branch it starts from, keeps the files as run
-artifacts for 5 days, and publishes nothing. It uses the built-in GITHUB_TOKEN;
-there are no secrets. The installers are not code-signed, and the release notes
-explain the Gatekeeper and SmartScreen warnings. Rust (1.99.1) and the Tauri CLI
-(2.12.6) are pinned in the workflow's env.
-
-Not ported from Hibiscus: the updater signing and latest.json. Reka has no
-updater plugin and no signing key yet.
-
-To build the same bundle locally (macOS): cd crates/desktop && cargo tauri build.
-Output: target/release/bundle/macos/Reka Gaming.app and bundle/dmg/*.dmg.
+To build the same bundle locally (macOS): cd crates/desktop && cargo tauri
+build. Output: target/release/bundle/macos/Reka Gaming.app and bundle/dmg/*.dmg.
 
 ## Tests
 
@@ -121,7 +140,16 @@ Output: target/release/bundle/macos/Reka Gaming.app and bundle/dmg/*.dmg.
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace                     # all Rust
     cargo test -p reka-backend extract         # one module
+    REKA_TEST_DATABASE_URL=postgres://localhost/postgres cargo test -p reka-api
     cd crates/desktop/frontend && npm test     # node --test tests/*.test.js
+    cd crates/admin/frontend && npm test
+    cd site && node --test tests/*.test.js     # palette and generated-copy guards
+    node scripts/site-tokens.mjs --check       # site/public/tokens.css is current
+
+CI does not run the API's Postgres integration tests; CI green says they
+compile, the local run with REKA_TEST_DATABASE_URL says they pass. Without the
+env var each integration test returns early. Each one creates its own
+`reka_test_*` database and drops it with FORCE.
 
 node --test tests/ (bare directory) fails on Node 22 with MODULE_NOT_FOUND.
 Always use the glob.
@@ -131,7 +159,10 @@ Always use the glob.
 Start with the error shape. Every failure in every layer is
 {code, message, action, detail}. message is for the user, detail for the log.
 Backend codes: invalid-input, io, storage, rate-limited, unsupported-platform,
-internal. Frontend adds: no-bridge, command, bad-response, unknown.
+internal. Frontend adds: no-bridge, command, bad-response, unknown. The API's
+own failures are ApiError with wire codes like sign_in_required,
+session_expired, key_not_found, too_many_attempts, account_banned;
+reka_db::account defines the shared shapes.
 
 Symptom -> cause -> fix:
 
@@ -141,9 +172,8 @@ Symptom -> cause -> fix:
 
 2. cargo tauri dev dies with MODULE_NOT_FOUND on the frontend build.
    beforeDevCommand runs with cwd set to the PARENT of frontendDist, which here
-   is crates/desktop/frontend. So the command is `node build.mjs --watch`, not
-   `node frontend/build.mjs`. Doubling the path is what fails. (Confirmed in
-   tauri-cli-2.12.6/src/dev.rs, recorded in memory.)
+   is crates/desktop/frontend. So the command is `node build.mjs`, not
+   `node frontend/build.mjs`. Doubling the path is what fails.
 
 3. Frontend changes do not appear.
    The watcher serves dist/. Check node build.mjs --watch is running (tauri
@@ -171,6 +201,23 @@ Symptom -> cause -> fix:
    frontendDist in tauri.conf.json must be frontend/dist, where build.mjs
    writes. Dev mode uses devUrl and never shows this.
 
+8. Sign-in in the app fails before the browser opens, or the callback page
+   errors.
+   The app needs a free port among 50102-50104 and the issuer must list all
+   three callback URLs. A stale session file on another PC ends the session
+   with copied_session and the admin sees the alert; that is the device lock.
+
+9. The admin console loads but every call is 502.
+   reka-admin forwards to reka-api's ADMIN_BIND_ADDR (50110). On the server
+   that port is Docker-internal on purpose; check BACKEND_URL and that both
+   containers are on the same network.
+
+10. docker build of the admin image fails resolving ../../../../design/tokens.css.
+    The pages stage must COPY design/ as well as the crate; a frontend change
+    that reads files outside its crate must be added to the Dockerfile too.
+    site/tests/tokens.test.js guards this, CI's frontend job does not build
+    images.
+
 Logs:
 
 - Desktop: the terminal running cargo tauri dev shows Rust panics and
@@ -178,13 +225,17 @@ Logs:
 - Progress channel: download_game sends {bytesWritten, totalBytes, stage}
   every 250ms; stage is download or extract. If the UI shows no progress,
   check the transformCallback wiring in jobs.svelte.js first.
+- Server: docker compose -f compose.production.yaml logs -f api admin.
 
 ## Conventions that break things if ignored
 
 - One error shape everywhere; add a Code variant, never a per-feature error
   type. Frontend Code mirror in lib/errors.js must stay in sync (there is a
   test for it).
-- Colors only from app.css tokens. A hardcoded hex in a component is a bug.
+- Colours only from design/tokens.css, which both frontends @import and
+  scripts/site-tokens.mjs renders for the site. A hardcoded hex in a
+  component is a bug; site/tests/tokens.test.js fails the build on it.
+- Features own their files; lib/ never imports from features/. See AGENTS.md.
 - "Phase by phase" means wired-up-and-running + unit test + error handler.
   Verify the running bundle contains the change, not just green tests.
-- All project memory goes in .agents/memories/MEMORY.md, nowhere else.
+- All project memory goes in .agents/memories/, nowhere else.
