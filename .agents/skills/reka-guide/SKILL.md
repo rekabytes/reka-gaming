@@ -44,6 +44,8 @@ Other paths that matter:
 - .github/workflows/release.yml - tag v* builds the desktop installers, the
   two Docker images and the signed updater files. See Releases.
 - .agents/memories/MEMORY.md - decisions and traps. Read before editing.
+- .agents/memories/MEMORY-log.md - dated notes per feature. Read the section
+  for the area you change.
 
 ## Ports
 
