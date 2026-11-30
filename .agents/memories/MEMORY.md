@@ -3,7 +3,8 @@
 Scope: this file and this directory only. See `AGENTS.md` for why. Read it before
 editing code. Append, don't rewrite, unless an entry turns out wrong.
 
-Last reviewed: 2026-11-25.
+Last reviewed: 2026-12-01. Current facts only. Superseded sections live in
+`MEMORY-history.md`, kept so later sessions can see why a decision changed.
 
 Topic files: `dependency-map.md` (Ascendara's Windows runtime catalogue, macOS
 Rosetta/Highball/Wine paths, and which helpers are bundled rather than installed).
@@ -249,69 +250,6 @@ skill before touching download code.
   retired `ascendara-local` project or from research on Ascendara. This is a new
   codebase. Import a name only after you have opened the file that defines it.
 
-## Downloads
-
-- 2026-11-25. Keep provider pages inside Reka and track transfers on a Downloads
-  screen. Checked Ascendara's public source at `ebfbbc3` before adapting the flow.
-  Direct links stream through the Rust backend. Other links use a visible
-  provider window with the provider's normal download controls.
-- 2026-11-25. The native WebView download completion event on macOS does not
-  return a saved path. Keep the path assigned at download start and publish the
-  file from that staging path once the WebView reports success.
-- 2026-11-25. Users can paste a file URL copied from the provider's download
-  page. Validate it against the selected provider and pass it directly to the
-  transfer. Keep signed links out of the Downloads list and retry state.
-- 2026-11-25. The user chose the local provider-window flow and dropped the
-  partner resolver. The Save dialog was owned by Brave. Reka handles signed
-  BuzzHeavier file navigation from its own provider window and cancels the
-  navigation when it takes over. Keep native WebView downloads for transfers
-  the provider has already started.
-- 2026-11-25. The user switched provider pages to the default browser for
-  debugging. The browser button opens the SteamRIP release for BuzzHeavier
-  share links and opens the selected provider link for other sources.
-- 2026-11-25. SUPERSEDED: the provider-window/browser/paste flows above are
-  removed. The user chose a single Download button per game. The link is one
-  `downloadUrl` string per game in `data/catalog_top100.json` (top 100 by
-  weight; generator: `cargo run -p reka-backend --example generate_catalog_json`).
-  Placeholder `PASTE_DOWNLOAD_URL_HERE` means not ready; `detail.downloadReady`
-  drives the UI, `local_catalog.rs` reads the file (env override
-  `REKA_CATALOG_FILE`). No folder change on the game page: it downloads into the
-  onboarding library folder. `download_game` args are only `{id, folder, progress}`;
-  `open_provider_in_browser` and api_anything lookup are deleted from the app.
-
-## API crate (crates/api)
-
-- 2026-11-25. The user chose axum + sqlx + Postgres for a hosted catalog API.
-  It lives in `crates/api` (NOT crates/backend, which stays desktop-local).
-  Layout decision: desktop-local logic and server code never share a crate.
-- Routes: GET /health, GET /games?offset&limit (rank order, cards have
-  downloadReady but never the URL), GET /games/{id} (detail includes
-  downloadUrl only when ready), POST /games (X-Admin-Key header; without
-  ADMIN_KEY env the server is read-only).
-- POST /games MERGES: empty fields keep stored values, so a minimal
-  {id,title,rank,downloadUrl} body updates just the link. A placeholder
-  downloadUrl never wipes a real stored link.
-- Seed: `DATABASE_URL=... cargo run -p reka-api --bin reka-seed` reads
-  data/catalog_top100.json; bad rows are skipped with a report, exit 1 if any.
-- Local dev DB: Homebrew postgresql@17, database `reka` on localhost:5432,
-  user = OS user, no password. Table `catalog` created at startup from
-  reka_db::CATALOG_SCHEMA (db crate now depends on sqlx for FromRow/Json).
-- Hosting plan (user-approved direction): Fly.io for the API (Dockerfile +
-  fly.toml at repo root) + Neon managed Postgres. Not deployed yet.
-- The desktop still reads the local JSON, NOT the API. Switching the desktop
-  to the API is a separate future phase the user has not started.
-- 2026-11-25. Ports fixed by the user: API = 50100 (BIND_ADDR default
-  0.0.0.0:50100, Dockerfile EXPOSE, fly.toml internal_port), desktop dev
-  frontend = 50101 (build.mjs PORT + tauri.conf.json devUrl). Old 8080/5173 gone.
-- 2026-11-25. Release flow: .github/workflows/release.yml on v* tags — tests,
-  then Docker image to ghcr.io/<owner>/<repo>/reka-api:{version,latest}, then
-  GitHub release with run instructions. Image bakes data/catalog_top100.json
-  into /app/data; server startup runs migrate + seed (seed::seed_path finds
-  exe-dir data/, cwd data/, or SEED_FILE). Missing file = warn + skip, not crash.
-  Dockerfile base must be rust:1-slim (1.83 fails: deps need edition2024).
-  Verified locally: image built, container seeded empty DB, served on 50100.
-  Re-seeding never overwrites pasted links (upsert merge).
-
 ## Downloads UX + auto-extract (2026-11-25)
 
 - Progress now carries `stage: "download" | "extract"`; Receipt carries
@@ -413,7 +351,10 @@ skill before touching download code.
 
 - Two seeds now, user decision: catalog+downloadUrl (data/catalog_top100.json,
   user edits links himself) and metadata (data/metadata_top100.json, generated
-  from OFFICIAL Steam store APIs, never Ascendara images).
+  from OFFICIAL Steam store APIs, never Ascendara images). SUPERSEDED on
+  2026-11-29: both files and the seed endpoints are gone; art metadata now
+  comes from Steam lookups at run time. The next two bullets describe that
+  removed API, not the current `crates/api`.
 - db: GAME_METADATA_SCHEMA -> game_metadata table (id PK, steam_app_id,
   description, developers/publishers/genres JSONB, release_date, header_image,
   website, metacritic, updated_at). GameMetadata row + validate in reka-db.
@@ -673,8 +614,9 @@ get a token from our own API), then handle 1..N files per link.
 ## Index links + multi-part downloads (2026-11-29)
 
 - User asked for a Download button on games with no pasted link (God of War
-  Ragnarök). Now: a pasted `downloadUrl` in data/catalog_top100.json WINS;
-  otherwise `providers::index_parts` reads the index entry's `download_links`
+  Ragnarök). The pasted-URL override from data/catalog_top100.json was dropped
+  the same day the catalog file was removed: links come from
+  `providers::index_parts` alone, reading the index entry's `download_links`
   (`{"buzzheavier": [..], "megadb": [..], ...}`), BuzzHeavier first, then
   Pixeldrain. GoFile/MegaDB/1fichier-only games stay "No download link".
   Live index 2026-11-29: buzzheavier on 2908 of 5086 games, megadb 2779,
@@ -725,65 +667,13 @@ get a token from our own API), then handle 1..N files per link.
 - BUG FOUND by the first local `cargo tauri build`: `frontendDist: "dist"`
   resolved to crates/desktop/dist, but build.mjs writes frontend/dist. Dev mode
   hid it (devUrl). Fixed to `frontend/dist`. A release build had never worked.
-- Release bundles ship data/catalog_top100.json via `bundle.resources`;
-  local_catalog also looks in `{exe}/../Resources/` (macOS .app layout).
-  Windows puts resources next to the exe, which was already a candidate.
+- SUPERSEDED 2026-11-29: release bundles no longer ship data/catalog_top100.json
+  via `bundle.resources`, and `local_catalog.rs` (with its `{exe}/../Resources/`
+  lookup for the macOS .app layout) is deleted. Resources in the bundle today:
+  icons only.
 - Lint baseline: ran `cargo fmt --all` over the whole workspace (190 diffs, all
   formatting) and fixed every clippy warning. One was a real bug: a doubled
   `#[test]` in catalog.rs left `ranking_is_by_weight_descending` unrun.
-
-## catalog_top100.json is an override list (2026-11-29)
-
-- User decision: keep data/catalog_top100.json only as download-link
-  OVERRIDES. 86 of the top 100 games already resolve from the index's
-  BuzzHeavier/Pixeldrain links; the other 14 are GoFile/MegaDB-only and need
-  a pasted share link to download.
-- Cleared the only pasted link (Schedule I, AeDxvd): it was a signed
-  ts.bzzhr.to ?v= link, and a pasted link beats the index, so it would have
-  broken once expired. The index has bzzhr.to/j5dej8wrl2cr (same id).
-- The user said "then we can delete the catalog i think". NOT done: deleting
-  the file also affects crates/api (seed), Dockerfile, release-api.yml, the
-  two generator examples and the bundle resource. Needs a scoped decision.
-
-## Catalog file and API server removed (2026-11-29)
-
-- User decision ("File and API server"): every download link now comes from
-  the game index's `download_links` only (`download::sources` / `ready`).
-  SUPERSEDES the "catalog_top100.json is an override list" entry above and the
-  "API crate (crates/api)" section: both are gone.
-- Removed: crates/api (axum + sqlx server, seed bins), data/ (catalog_top100
-  and metadata_top100 JSON), crates/backend/examples (both generators),
-  crates/backend/src/local_catalog.rs, Dockerfile, fly.toml, .env.example,
-  .github/workflows/release-api.yml, the tauri bundle resource. Not a git repo,
-  so they were MOVED to ~/.Trash/reka-removed-2026-11-29/, not rm'd.
-- crates/db kept (AGENTS.md layout) but trimmed to SCHEMA + GameEntry; sqlx
-  dependency dropped. No server, no Postgres, no ports except dev 50101.
-  SUPERSEDED later the same day: a new `crates/api` (accounts, keys, admin
-  API) and Postgres came back. See "Accounts" and "Current state" below.
-  SCHEMA and GameEntry themselves were deleted in #6 on 2026-11-30; the crate
-  now holds only `account` and `admin_token`.
-- Games whose index links are only GoFile/MegaDB/etc. show "Reka cannot
-  download this game yet." (14 of the top 100 on 2026-11-29). The only way to
-  enable them now is a new resolver, not a pasted link.
-- scripts/api-anything (old link helper, unrelated to the API server) was
-  deleted in the #6 dead-code removal on 2026-11-30, along with its 52 MB of
-  gitignored node_modules. That copy is not recoverable from git; only the three
-  tracked files are, from before 829c434.
-
-## Decision: no Postgres until user features (2026-11-29)
-
-SUPERSEDED: accounts were the first user feature, so Postgres and crates/api
-exist again. Kept for the reasoning only.
-
-- Reka reads the Ascendara index directly (`catalog.rs`, 3.1 MB JSON, 30 min
-  disk cache). No server, no database.
-- Postgres is planned for later, for user data: accounts, our own ratings,
-  synced libraries, our own download links. It needs an API server in front;
-  never ship database credentials in the desktop app.
-- When it lands, the shape is a server that imports the Ascendara index on a
-  schedule, adds our own rows, and serves the merged result.
-- `crates/db` stays as the stub for that schema. The old `crates/api` and its
-  sqlx code are in `~/.Trash/reka-removed-2026-11-29/` if a reference helps.
 
 ## Repository and app icon (2026-11-29)
 
@@ -977,7 +867,7 @@ exist again. Kept for the reasoning only.
   in account.json (`Stored.banned`) and locks even when activation is not
   required and even offline.
 - Tests that call /v1/me for a session opened with a machine ID must send the
-  header (`on_pc` helper in crates/api/tests/accounts.rs), or the session is
+  header (`on_pc` helper in `crates/api/tests`), or the session is
   ended as copied. That is the rule working, not a bug.
 - Process rule from the user (also in ~/.claude/CLAUDE.md): do only the named
   action. A question gets words only. No version bumps, tags, releases or
@@ -1041,34 +931,6 @@ exist again. Kept for the reasoning only.
   match `unpacked_size`. Ascendara's own name tests are ported verbatim.
 - Not checked on a real Windows RAR. A failed download keeps its archive
   parts; the user re-downloads after updating.
-
-## Current state (2026-11-29, end of session)
-
-- Released and live: v0.1.8 (tag on 2961ad4; commits 866e90b extraction fix,
-  ecadbbd loading fixes, 000c3e8 Library art, 0afe70e download site, eed6076
-  docs). Everything is committed and pushed; the working tree was clean.
-- rkb: api and admin 0.1.8, site (nginx:alpine, files identical to the tag),
-  Postgres with migrations 0001-0004, REKA_ACTIVATION_REQUIRED=true. Backups
-  `backups/reka-before-0.1.7.sql.gz` and `reka-before-0.1.8.sql.gz`; old
-  files `compose.yaml.before-0.1.7`, `compose.yaml.before-site`,
-  `.env.before-0.1.7`, `.env.before-0.1.8`.
-- Live and checked: api-rkb.submini.art (admin API 404 there),
-  ad-game.submini.art (keyed login, sign-in works), game.submini.art (200,
-  links resolve to the latest release).
-- v0.1.6 is a tag with NO published release: its api-test failed on a test
-  database drop race (fixed with `DROP DATABASE ... WITH (FORCE)`).
-- Updater: the user generated the key (`~/.tauri/reka-gaming.key`, private,
-  never touch it) and set the TAURI_SIGNING_PRIVATE_KEY(_PASSWORD) secrets;
-  the public key is in tauri.conf.json. Apps before v0.1.6 have no updater;
-  v0.1.8 is the first release a v0.1.7 install can update to by itself.
-- Not done or not checked: the admin URL key from a user screenshot is NOT
-  rotated (user said "not now"). Downloads still come straight from the
-  Ascendara index (option 2, our own links behind the API, not started).
-  Nobody has tested the in-app update 0.1.7 -> 0.1.8, the Windows extraction
-  fix on a real RAR, the Windows machine ID on Windows, or the download page
-  and Library redesign in a real browser or app window.
-- Shell gotcha: macOS `shasum` and Linux `sha256sum` print paths
-  differently, so compare site files one by one, not as one combined hash.
 
 ## Download site restyle: Launcher dark + three.js (2026-11-29)
 
@@ -1240,3 +1102,98 @@ session's work, and `pop` without `--index` turned its staged `git mv`
 renames into staged adds plus unstaged deletes. To compare against HEAD,
 use `git worktree add /tmp/reka-head HEAD` or `git show HEAD:path`, never
 stash.
+
+## Refactor map #1–#8: what landed and the traps (2026-11-30)
+
+- #1-#8 all merged by 2026-11-30: `1a60a9b` `3ecfef4` `9b8d257` `195a517`
+  `1ebe72f` `a77a416` `c7b3511` `cd2b6ea`. Still open: #9 tokens, #10 long
+  components, #11, #12, #13 and the map #14.
+- The refactor issues understate and mis-path their own scope. #3 says "four"
+  byte formatters; there were six functions (11 `1024 ** 3` occurrences), and it
+  still listed `features/downloads/DownloadStatus.svelte` after #1 had moved that
+  file to `lib/`. Re-run the grep against the working tree before trusting an
+  issue's table.
+- Trap: an issue's "Done when" grep can pass by accident. #3's check is
+  "`1024 ** 3` appears only in `lib/format.js`" — that holds even if you delete
+  the other call sites wrongly. Verify the rule is applied, not just that the
+  pattern is gone.
+- `lib/format.js` `bytes()` is whole units under 1 GB, one decimal from 1 GB up.
+  Free-space text on Account and Onboarding gained a decimal ("47 GB" ->
+  "47.4 GB"). A size that is unknown stays "" — call sites guard with
+  `n ? bytes(n) : ""` because a bare `bytes(0)` prints "0 B".
+- Splitting a large Rust file: do not retype it. Parse it into top-level items
+  (`^(pub |fn |const |static |struct |enum )`, walking back over `///` and `#[...]`
+  to find each start), emit each item whole, then diff every original item
+  against the new text to prove it moved byte-identical. My first pass lost a
+  function signature by one line and swallowed the `#[cfg(test)]` block into
+  `sign_out` because `#[cfg(test)]` was not treated as a boundary.
+- Two collisions when splitting `account.rs`: `write` vs the `write!` macro and
+  `unreachable` vs `unreachable!` (E0423). Import them explicitly anyway; the
+  macro only wins where it is called as `write!(`.
+- `rustc` lint `items_after_test_module` is a hard error under `-D warnings`:
+  appending an item to the end of a `mod.rs` that already has `mod tests` breaks
+  the build. Insert before `#[cfg(test)]`.
+- `merge-tree --write-tree` prints a TREE, not a commit. To build a worktree from
+  it: `git commit-tree $T -p A -p B`, then `update-ref`, then `worktree add`.
+- A scratch worktree has no `node_modules`; frontend tests there fail with
+  ERR_MODULE_NOT_FOUND for `svelte`, which looks like a real break. Symlink the
+  workspace's `node_modules` in, or test only Rust.
+
+- Split-proof numbers to reuse: workspace tests were 254 on `origin/main`
+  after #5/#6; #7 made it 256 (+3 encoding.rs, -1 moved), #8 made it 255 (+1
+  time.rs). A hand-written base64url vector failed the test and the function
+  was right - check a constant against Python's `base64` before asserting it.
+
+## Issue #9 review: a local frontend build passing proves nothing about the image
+
+- `crates/admin/Dockerfile`'s `pages` stage did `COPY crates/admin /src/crates/admin`
+  only. Once `admin/frontend/src/app.css` began `@import../../../../design/tokens.css`,
+  `docker build` failed with `Could not resolve "../../../../design/tokens.css" ... in
+  /pages/src`. `node build.mjs` on the host stayed green, because the host tree has
+  `design/`. Any change that makes a frontend read a file outside its own crate must be
+  followed by adding that path to the Dockerfile's `pages` stage.
+- Trap: `WORKDIR` also had to move to `/src/crates/admin/frontend`. The number of `../`
+  in the import is relative to the build's CWD, not the repo root, so a correct import can
+  still miss under a different WORKDIR.
+- Do: guard it in CI. `site/tests/tokens.test.js` now checks (a) every
+  `COPY crates/<name>` has a matching `COPY design`, and (b) WORKDIR + the `../` count in
+  `design/tokens.css` resolve to the same directory via `path.resolve`. A regex that
+  matches `WORKDIR /app` inside `WORKDIR /src/app` will silently pass the wrong value;
+  anchor it and take the longest match.
+- The `reka-admin` image already copies `crates/{db,api,admin,backend}` for the Rust build,
+  so adding another `COPY` to the node stage is the established pattern here, not a smell.
+
+## One token source (issue #9): the five site values are now the app's (2026-12-01)
+
+- The PR review left one open call: `site/public/site.css` restated
+  `--line-strong`, `--dim`, `--faint`, `--glow`, `--radius` with values that
+  differed from `design/tokens.css`, with no commit explaining the split. The
+  owner chose: match the app. site.css now inherits `--line-strong` and
+  `--radius` from the generated tokens.css, and keeps `--dim`, `--faint`,
+  `--glow` as pure aliases of `--text-dim`, `--text-faint`, `--accent-glow`.
+  No colour literal in a `:root` declaration survives; the history lives in
+  the comment.
+- Trap: the review said "delete those five lines" but a bare delete breaks the
+  page. The site predates the palette's names, so `--dim`, `--faint`, `--glow`
+  are not defined by tokens.css. The existing "resolves every var" guard caught
+  this. Alias them, or rename the ~30 uses.
+- Expected visible change on the download page: body text slightly darker
+  (#9aa3b8 over #a6afc2), corners 12px over 14px. Chosen, not a regression.
+
+## Refactor map #12-#14 closed out (2026-12-01)
+
+- #9 merged as 3085969. #10 became PR #29 (`refactor/split-screens`), #11
+  became PR #30 (`refactor/api-tests`). #12 (`auth.rs` -> `oidc.rs` +
+  `sessions.rs`) stacks on #30 as branch `refactor/split-auth`, because #30
+  renames the test files whose imports #12 rewrites; merge #30 first.
+- Memory split per #13: superseded sections (old Downloads flow, the first
+  `crates/api` catalog server, catalog_top100 override, "no Postgres"
+  decision, the 2026-11-29 current-state snapshot) moved to
+  `MEMORY-history.md`. The 2026-11-28 metadata section's first bullets
+  described that removed API; marked superseded in place because its Steam
+  art findings still hold.
+- Verified against code while rewriting `reka-guide`: api 50100, admin 50110
+  internal (config.rs asserts), console 50105, site 50106, dev frontend
+  50101, loopback 50102-50104 (`account::PORTS`). CI does not run the API
+  Postgres integration tests; only release.yml's api-test job does, plus the
+  local run with REKA_TEST_DATABASE_URL.
