@@ -202,7 +202,7 @@ fn run_elevated(path: &Path, args: &[&str], is_msi: bool) -> Result<u32> {
         .encode_utf16()
         .flat_map(|u| u.to_le_bytes())
         .collect();
-    let encoded = base64(&utf16);
+    let encoded = crate::encoding::base64(&utf16);
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let status = Command::new("powershell.exe")
@@ -215,34 +215,6 @@ fn run_elevated(path: &Path, args: &[&str], is_msi: bool) -> Result<u32> {
 
     // Windows exit codes are u32. The cast keeps the bits, so 0x80070666 survives.
     Ok(status.code().map(|code| code as u32).unwrap_or(1))
-}
-
-/// Minimal base64 for the PowerShell payload and the sign-in PKCE values.
-/// No extra crate for it.
-pub fn base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b = [
-            chunk[0],
-            chunk.get(1).copied().unwrap_or(0),
-            chunk.get(2).copied().unwrap_or(0),
-        ];
-        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
-        out.push(TABLE[(n >> 18 & 63) as usize] as char);
-        out.push(TABLE[(n >> 12 & 63) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[(n >> 6 & 63) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(n & 63) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
 }
 
 /// Install one Windows runtime end to end. Never panics; failure is an Outcome.
@@ -515,14 +487,5 @@ mod tests {
             states,
             ["already", "failed", "installed", "reboot", "skipped"]
         );
-    }
-
-    #[test]
-    fn base64_matches_the_known_vector() {
-        // PowerShell -EncodedCommand depends on this being exact.
-        assert_eq!(base64(b"Man"), "TWFu");
-        assert_eq!(base64(b"Ma"), "TWE=");
-        assert_eq!(base64(b"M"), "TQ==");
-        assert_eq!(base64(b""), "");
     }
 }

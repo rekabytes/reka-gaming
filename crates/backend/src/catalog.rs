@@ -546,7 +546,7 @@ pub fn cover(app_id: u64, art: Art) -> Result<Option<String>> {
             return Ok(Some(format!(
                 "data:{};base64,{}",
                 art.mime(),
-                crate::install::base64(&b)
+                crate::encoding::base64(&b)
             )));
         }
     }
@@ -559,7 +559,7 @@ pub fn cover(app_id: u64, art: Art) -> Result<Option<String>> {
                 return Ok(Some(format!(
                     "data:{};base64,{}",
                     art.mime(),
-                    crate::install::base64(&b)
+                    crate::encoding::base64(&b)
                 )));
             }
             // Empty body: treat as absent and try the next candidate.
@@ -582,7 +582,7 @@ pub fn cover(app_id: u64, art: Art) -> Result<Option<String>> {
                     return Ok(Some(format!(
                         "data:{};base64,{}",
                         art.mime(),
-                        crate::install::base64(&b)
+                        crate::encoding::base64(&b)
                     )));
                 }
             }
