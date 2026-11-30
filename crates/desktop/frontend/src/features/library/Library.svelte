@@ -12,7 +12,7 @@
   import Icon from "../../lib/ui/Icon.svelte";
   import Skeleton from "../../lib/ui/Skeleton.svelte";
   import Delayed from "../../lib/ui/Delayed.svelte";
-  import DownloadStatus from "../downloads/DownloadStatus.svelte";
+  import DownloadStatus from "../../lib/DownloadStatus.svelte";
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
   import StatusLine from "../../lib/ui/StatusLine.svelte";
   import SteamNotRunningDialog from "./SteamNotRunningDialog.svelte";
@@ -20,7 +20,7 @@
   import LibraryCard from "./LibraryCard.svelte";
   import { libraryItems, featured } from "./library.js";
   import { pickFolder } from "../../lib/folderPicker.js";
-  import { downloads, isActive } from "../downloads/jobs.svelte.js";
+  import { downloads, isActive } from "../../lib/downloads.svelte.js";
   import { playGame, steamDialogFor } from "./play.svelte.js";
   import {
     installed,

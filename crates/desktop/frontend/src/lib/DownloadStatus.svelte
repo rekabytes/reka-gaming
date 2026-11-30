@@ -1,8 +1,8 @@
 <script>
-  import ErrorNote from "../../lib/ui/ErrorNote.svelte";
-  import StatusLine from "../../lib/ui/StatusLine.svelte";
-  import SpeedGraph from "./SpeedGraph.svelte";
-  import { formatSpeed, etaOf } from "./jobs.svelte.js";
+  import ErrorNote from "./ui/ErrorNote.svelte";
+  import StatusLine from "./ui/StatusLine.svelte";
+  import SpeedGraph from "./ui/SpeedGraph.svelte";
+  import { formatSpeed, etaOf } from "./downloads.svelte.js";
 
   let { job, compact = false } = $props();
 

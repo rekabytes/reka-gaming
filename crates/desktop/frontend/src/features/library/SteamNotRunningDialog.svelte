@@ -6,7 +6,7 @@
   // guaranteed failure. The backend gate is authoritative here.
   import Button from "../../lib/ui/Button.svelte";
   import Icon from "../../lib/ui/Icon.svelte";
-  import { startSteam } from "../library/play.svelte.js";
+  import { startSteam } from "./play.svelte.js";
   import { report, toAppError } from "../../lib/errors.js";
 
   let { error, onClose } = $props();

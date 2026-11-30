@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { downloadGame, downloads, jobKey } from "../src/features/downloads/jobs.svelte.js";
+import { downloadGame, downloads, jobKey } from "../src/lib/downloads.svelte.js";
 
 test("a game download shares its state with the Downloads page", async () => {
   const id = "fixture-game";
@@ -78,7 +78,7 @@ test("an active download cannot be started twice", async () => {
 });
 
 test("speed sampling smooths and history is bounded", async () => {
-  const { pushSample, formatSpeed, formatEta, etaOf } = await import("../src/features/downloads/jobs.svelte.js");
+  const { pushSample, formatSpeed, formatEta, etaOf } = await import("../src/lib/downloads.svelte.js");
   let h = [];
   h = pushSample(h, 0, 1000);
   h = pushSample(h, 1024 * 1024, 2000); // 1 MB/s instant
@@ -97,7 +97,7 @@ test("speed sampling smooths and history is bounded", async () => {
 });
 
 test("extract stage keeps the job active and receipt marks extracted", async () => {
-  const { downloadGame, downloads, jobKey, isActive } = await import("../src/features/downloads/jobs.svelte.js");
+  const { downloadGame, downloads, jobKey, isActive } = await import("../src/lib/downloads.svelte.js");
   const id = "fixture-extract";
   let channel;
   let seenStates = [];
@@ -123,7 +123,7 @@ test("extract stage keeps the job active and receipt marks extracted", async () 
 });
 
 // --- persisted history ------------------------------------------------------
-import { loadHistory, saveHistory } from "../src/features/downloads/jobs.svelte.js";
+import { loadHistory, saveHistory } from "../src/lib/downloads.svelte.js";
 
 function fakeStorage() {
   const map = new Map();
@@ -181,7 +181,7 @@ test("cancel marks the live job and settles it as cancelled, not failed", async 
     },
   };
   globalThis.localStorage = fakeStorage();
-  const { cancelGame } = await import("../src/features/downloads/jobs.svelte.js");
+  const { cancelGame } = await import("../src/lib/downloads.svelte.js");
   window.__TAURI_INTERNALS__.invoke = async (command, args) => {
     if (command === "download_game") {
       return new Promise((_, reject) => {
@@ -191,7 +191,7 @@ test("cancel marks the live job and settles it as cancelled, not failed", async 
     if (command === "cancel_download") { args.__cancelled = true; return true; }
     throw new Error(`unexpected ${command}`);
   };
-  const { downloadGame, downloads, isActive } = await import("../src/features/downloads/jobs.svelte.js");
+  const { downloadGame, downloads, isActive } = await import("../src/lib/downloads.svelte.js");
   downloadGame({ id, title: "Cancelling Game", folder: "/tmp/lib" });
   const stopped = await cancelGame(id);
   assert.equal(stopped, true);
@@ -207,7 +207,7 @@ test("cancel marks the live job and settles it as cancelled, not failed", async 
 
 test("cancelling a game with no live download is a no-op", async () => {
   globalThis.window = { __TAURI_INTERNALS__: { invoke: async () => { throw new Error("must not be called"); } } };
-  const { cancelGame } = await import("../src/features/downloads/jobs.svelte.js");
+  const { cancelGame } = await import("../src/lib/downloads.svelte.js");
   assert.equal(await cancelGame("not-running"), false);
 });
 
@@ -225,7 +225,7 @@ test("a job keeps its steamAppId through a finished download and in history", as
     },
   };
   globalThis.localStorage = fakeStorage();
-  const { downloadGame, downloads, jobKey } = await import("../src/features/downloads/jobs.svelte.js");
+  const { downloadGame, downloads, jobKey } = await import("../src/lib/downloads.svelte.js");
 
   await downloadGame({ id, title: "Fixture", folder: "/library", steamAppId: 1234 });
 
@@ -250,7 +250,7 @@ test("a job with no appId in the index stores null, not undefined", async () => 
     },
   };
   globalThis.localStorage = fakeStorage();
-  const { downloadGame, downloads } = await import("../src/features/downloads/jobs.svelte.js");
+  const { downloadGame, downloads } = await import("../src/lib/downloads.svelte.js");
   await downloadGame({ id, title: "X", folder: "/library" });
   assert.equal(downloads.get(id).steamAppId, null);
   const history = JSON.parse(localStorage.getItem("reka.downloadHistory"));

@@ -14,7 +14,7 @@
   import { report, toAppError } from "../../lib/errors.js";
   import { requestCover, coverFor, hasCover, onCovers } from "../../lib/covers.js";
   import { rows, PAGE_SIZE } from "./rows.js";
-  import { cardsOf } from "./catalogShape.js";
+  import { cardsOf } from "../../lib/catalogShape.js";
 
   let { onOpenGame, onDownloads, onSearch } = $props();
 
