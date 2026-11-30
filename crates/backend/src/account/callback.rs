@@ -204,22 +204,27 @@ mod tests {
     fn the_callback_waits_for_the_right_state() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let browser = std::thread::spawn(move || {
-            let send = |path: &str| {
-                let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-                write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
-                let mut out = String::new();
-                let _ = s.read_to_string(&mut out);
-                out
-            };
-            let stale = send("/oauth/callback?code=wrong&state=old");
-            let good = send("/oauth/callback?code=right&state=fresh");
-            (stale, good)
-        });
+        // Send both requests before the wait starts. A separate thread that
+        // stalls between connect and write lets the listener's 5-second read
+        // timeout fire, and the connection then answers 404 instead of 400.
+        // That flaked the macOS CI runner on 2026-11-30. A real stale tab
+        // behaves like this: the request is already in the socket.
+        let send = |path: &str| -> TcpStream {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+            s
+        };
+        let mut stale_conn = send("/oauth/callback?code=wrong&state=old");
+        let mut good_conn = send("/oauth/callback?code=right&state=fresh");
         CANCEL.store(false, Ordering::SeqCst);
         assert_eq!(wait_for_code(&listener, "fresh").unwrap(), "right");
-        let (stale, good) = browser.join().unwrap();
-        assert!(stale.starts_with("HTTP/1.1 400"));
-        assert!(good.contains("Signed in"));
+        // The listener closed both sockets; replies written before the close
+        // stay readable.
+        let mut stale = String::new();
+        let _ = stale_conn.read_to_string(&mut stale);
+        let mut good = String::new();
+        let _ = good_conn.read_to_string(&mut good);
+        assert!(stale.starts_with("HTTP/1.1 400"), "{stale}");
+        assert!(good.contains("Signed in"), "{good}");
     }
 }
