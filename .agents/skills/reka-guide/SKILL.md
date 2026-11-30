@@ -19,7 +19,7 @@ no server.
 | --- | --- |
 | crates/desktop | Tauri 2 shell + Svelte 5 frontend |
 | crates/backend | catalog fetch, download, extract, runtimes, install |
-| crates/db | schema constant + GameEntry row type, no driver yet |
+| crates/db | account and admin-token types shared by the API and the app, plus the SQL migrations. No driver. |
 
 The game list and every download link come from the public game index at
 https://api.ascendara.app/json/v2/games (see .agents/memories/catalog-api.md).
@@ -139,10 +139,11 @@ Symptom -> cause -> fix:
    You opened :50101 in a browser. Expected outside the shell. Run
    cargo tauri dev from crates/desktop.
 
-2. cargo tauri dev from the repo root dies with MODULE_NOT_FOUND for
-   scripts/api-anything/build.mjs.
-   Tauri picks the wrong package.json when run from the root. Launch from
-   crates/desktop. (Known trap, recorded in memory.)
+2. cargo tauri dev dies with MODULE_NOT_FOUND on the frontend build.
+   beforeDevCommand runs with cwd set to the PARENT of frontendDist, which here
+   is crates/desktop/frontend. So the command is `node build.mjs --watch`, not
+   `node frontend/build.mjs`. Doubling the path is what fails. (Confirmed in
+   tauri-cli-2.12.6/src/dev.rs, recorded in memory.)
 
 3. Frontend changes do not appear.
    The watcher serves dist/. Check node build.mjs --watch is running (tauri

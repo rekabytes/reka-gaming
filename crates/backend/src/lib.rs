@@ -79,11 +79,6 @@ pub fn platform() -> Platform {
     }
 }
 
-/// Games currently known to the backend. Storage is not wired up yet.
-pub fn games() -> Vec<reka_db::GameEntry> {
-    Vec::new()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,11 +95,6 @@ mod tests {
     fn status_serializes_for_the_frontend() {
         let json = serde_json::to_string(&status()).expect("serialization failed");
         assert!(json.contains("\"ready\":true"));
-    }
-
-    #[test]
-    fn games_is_empty_until_storage_exists() {
-        assert!(games().is_empty());
     }
 
     #[test]
