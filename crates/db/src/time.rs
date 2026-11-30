@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Seconds since the Unix epoch.
 ///
 /// Three crates defined this identically, so a clock bug meant three edits.
-/// A clock that cannot be read returns 0 rather than failing: it only ever
-/// feeds an expiry comparison, where 0 reads as long expired.
+/// A clock set before 1970 returns 0 rather than failing. Callers check
+/// `expires_at > now()`, so at 0 every token and key still looks valid.
 pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
