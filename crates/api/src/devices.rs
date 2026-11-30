@@ -13,7 +13,7 @@
 //!
 //! Alerts for the same account, PC and kind are recorded at most once a day.
 
-use crate::auth::now;
+use reka_db::time::now;
 use sqlx::{PgConnection, Row};
 
 /// The account's active key: id and how many PCs it allows.

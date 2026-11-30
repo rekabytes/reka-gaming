@@ -5,7 +5,7 @@ mod support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use reka_api::auth;
+use reka_api::sessions;
 use reka_db::account::{AuthConfig, Me, Session};
 use serde_json::json;
 use support::{call, me_request, post, profile, url_with_db, TestDb};
@@ -25,7 +25,7 @@ async fn sign_in_saves_the_user_and_me_returns_them() {
     assert!(!config.enabled);
 
     // First sign-in stores the user.
-    let first = auth::open_session(
+    let first = sessions::open_session(
         state,
         &profile("one@example.com"),
         "Reka Gaming on Mac",
@@ -42,7 +42,7 @@ async fn sign_in_saves_the_user_and_me_returns_them() {
     assert_eq!(me.device_name, "Reka Gaming on Mac");
 
     // A second sign-in by the same subject updates the email, same user.
-    let second = auth::open_session(
+    let second = sessions::open_session(
         state,
         &profile("new@example.com"),
         "Reka Gaming on PC",
@@ -77,7 +77,7 @@ async fn refresh_rotates_and_a_stale_replay_revokes_the_device() {
         return;
     };
     let state = &db.state;
-    let first = auth::open_session(state, &profile("a@example.com"), "Mac", None)
+    let first = sessions::open_session(state, &profile("a@example.com"), "Mac", None)
         .await
         .unwrap();
 
@@ -151,7 +151,7 @@ async fn sign_out_ends_the_session() {
         return;
     };
     let state = &db.state;
-    let session = auth::open_session(state, &profile("b@example.com"), "PC", None)
+    let session = sessions::open_session(state, &profile("b@example.com"), "PC", None)
         .await
         .unwrap();
     let (status, _) = call(

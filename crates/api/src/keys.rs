@@ -9,8 +9,8 @@
 //! The functions here take a pool, not HTTP types, so the command line and a
 //! future admin web page can share them.
 
-use crate::auth::{authenticate, hash, now};
 use crate::error::ApiError;
+use crate::sessions::{authenticate, hash};
 use crate::AppState;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -18,6 +18,7 @@ use axum::Json;
 use rand::rngs::OsRng;
 use rand::RngCore;
 use reka_db::account::{codes, ActivateRequest, Activation, Me};
+use reka_db::time::now;
 use sqlx::{PgPool, Row};
 
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -399,7 +400,7 @@ pub async fn activate(
         .as_deref()
         .map(|m| (m, identity.device_name.as_str()));
     redeem(&state.pool, identity.user_id, &request.key, machine).await?;
-    crate::auth::me_for(&state, &identity).await.map(Json)
+    crate::sessions::me_for(&state, &identity).await.map(Json)
 }
 
 /// Format unix seconds as a UTC date, `2026-11-29`. No date crate for this.

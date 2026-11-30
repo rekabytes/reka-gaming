@@ -10,9 +10,9 @@
 //! The browser never calls this directly. reka-admin holds the token in an
 //! HttpOnly cookie and forwards an allow-listed set of paths.
 
-use crate::auth::{hash, now};
 use crate::error::ApiError;
 use crate::keys::{self, KeyRow};
+use crate::sessions::hash;
 use crate::AppState;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
@@ -22,6 +22,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use reka_db::admin_token as operator_auth;
+use reka_db::time::now;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
