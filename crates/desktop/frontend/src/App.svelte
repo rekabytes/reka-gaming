@@ -14,7 +14,7 @@
   import UpdateBanner from "./features/update/UpdateBanner.svelte";
   import { stage } from "./lib/activation.js";
   import BottomNav from "./lib/ui/BottomNav.svelte";
-  import { activeTab, showsNavbar, libraryBadge, navCollapsed } from "./lib/ui/tabs.js";
+  import { activeTab, showsNavbar, downloadsBadge, navCollapsed } from "./lib/ui/tabs.js";
   import { downloads, isActive } from "./lib/downloads.svelte.js";
 
   const theme = useTheme();
@@ -30,15 +30,10 @@
   let tabOrigin = "home";
 
   function openGame(game) {
-    if (screen !== "game" && screen !== "downloads") tabOrigin = screen;
+    // From a game page to another game, the origin tab stays as it was.
+    if (screen !== "game") tabOrigin = screen;
     selected = game;
     screen = "game";
-  }
-
-  let downloadsBack = "home";
-  function openDownloads() {
-    downloadsBack = screen;
-    screen = "downloads";
   }
 
   function goTab(key) {
@@ -47,7 +42,7 @@
   }
 
   let navActive = $derived(activeTab(screen, tabOrigin));
-  let navBadge = $derived(libraryBadge(Array.from(downloads.values()).filter(isActive).length));
+  let navBadge = $derived(downloadsBadge(Array.from(downloads.values()).filter(isActive).length));
 
   // Floating navbar collapse: #app is the scroll container for tab pages.
   // Scrolling down folds the pill into dots; back near the top it expands.
@@ -161,16 +156,16 @@
 {#if gated}
   <Activation gate={gateChecked ? gate : null} onChange={loadGate} />
 {:else if screen === "downloads"}
-  <Downloads onBack={() => (screen = downloadsBack)} />
+  <Downloads />
 {:else if screen === "game" && selected}
   <GameDetail id={selected.id} {libraryFolder}
-    onDownloads={openDownloads} onBack={() => (screen = tabOrigin)} />
+    onDownloads={() => goTab("downloads")} onBack={() => (screen = tabOrigin)} />
 {:else if screen === "home"}
-  <Home onOpenGame={openGame} onDownloads={openDownloads} onSearch={() => goTab("search")} />
+  <Home onOpenGame={openGame} />
 {:else if screen === "search"}
   <Search onOpenGame={openGame} />
 {:else if screen === "library"}
-  <Library onOpenGame={openGame} onDownloads={openDownloads} {libraryFolder} />
+  <Library onOpenGame={openGame} {libraryFolder} />
 {:else if screen === "account"}
   <Account {status} {platform} {libraryFolder} {gate} onFolderChange={saveLibraryFolder}
     onAccountChange={loadGate} onResetSetup={() => (screen = "onboarding")} />

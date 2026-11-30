@@ -16,7 +16,7 @@
   import { rows, PAGE_SIZE } from "./rows.js";
   import { cardsOf } from "../../lib/catalogShape.js";
 
-  let { onOpenGame, onDownloads, onSearch } = $props();
+  let { onOpenGame } = $props();
 
   let loading = $state(!cached);
   let error = $state(null);
@@ -91,8 +91,6 @@
     <h1 class="brand">Reka</h1>
     {#if updated}<p class="stamp">Updated {updated}</p>{/if}
     <span class="spacer"></span>
-    <Button variant="ghost" onclick={onSearch}>Search</Button>
-    <Button variant="ghost" onclick={onDownloads}>Downloads</Button>
   </header>
 
   {#if loading}

@@ -5,14 +5,15 @@ export const TABS = [
   { key: "home", label: "Home", icon: "home" },
   { key: "search", label: "Search", icon: "search" },
   { key: "library", label: "Library", icon: "folder" },
+  { key: "downloads", label: "Downloads", icon: "download" },
   { key: "account", label: "Account", icon: "user" },
 ];
 
 /** Screens that live inside the tab frame (navbar stays visible). */
 const TAB_SCREENS = new Set(TABS.map((t) => t.key));
 
-/** Detail/downloads keep the navbar; the tab shown is the one they came from. */
-const OVERLAY_SCREENS = new Set(["game", "downloads"]);
+/** Detail keeps the navbar; the tab shown is the one it came from. */
+const OVERLAY_SCREENS = new Set(["game"]);
 
 export function isTabScreen(screen) {
   return TAB_SCREENS.has(screen);
@@ -32,8 +33,8 @@ export function activeTab(screen, origin = "home") {
   return null;
 }
 
-/** The little count bubble on Library: active transfers right now. */
-export function libraryBadge(activeCount) {
+/** The little count bubble on the Downloads tab: active transfers right now. */
+export function downloadsBadge(activeCount) {
   if (!Number.isFinite(activeCount) || activeCount <= 0) return null;
   return activeCount > 9 ? "9+" : String(activeCount);
 }

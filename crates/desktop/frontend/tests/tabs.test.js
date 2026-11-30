@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TABS, isTabScreen, showsNavbar, activeTab, libraryBadge, navCollapsed, NAV_COLLAPSE_AT, NAV_EXPAND_AT } from "../src/lib/ui/tabs.js";
+import { TABS, isTabScreen, showsNavbar, activeTab, downloadsBadge, navCollapsed, NAV_COLLAPSE_AT, NAV_EXPAND_AT } from "../src/lib/ui/tabs.js";
 
-test("the four tabs are home, search, library, account with Feather names", () => {
-  assert.deepEqual(TABS.map((t) => t.key), ["home", "search", "library", "account"]);
-  assert.deepEqual(TABS.map((t) => t.icon), ["home", "search", "folder", "user"]);
+test("the five tabs are home, search, library, downloads, account with Feather names", () => {
+  assert.deepEqual(TABS.map((t) => t.key), ["home", "search", "library", "downloads", "account"]);
+  assert.deepEqual(TABS.map((t) => t.icon), ["home", "search", "folder", "download", "user"]);
 });
 
 test("navbar shows on tabs and overlays, never on welcome/onboarding", () => {
-  for (const s of ["home", "search", "library", "account", "game", "downloads"]) {
+  for (const s of ["home", "search", "library", "downloads", "account", "game"]) {
     assert.ok(showsNavbar(s), s);
   }
   for (const s of ["welcome", "onboarding", "", undefined]) {
@@ -19,22 +19,26 @@ test("navbar shows on tabs and overlays, never on welcome/onboarding", () => {
 test("an overlay highlights the tab it was opened from", () => {
   assert.equal(activeTab("search"), "search");
   assert.equal(activeTab("game", "search"), "search");
-  assert.equal(activeTab("downloads", "library"), "library");
+  // Downloads is a tab now: it lights itself, and a game opened from it
+  // keeps Downloads lit.
+  assert.equal(activeTab("downloads", "library"), "downloads");
+  assert.equal(activeTab("game", "downloads"), "downloads");
   assert.equal(activeTab("game", "nonsense"), "home");
   assert.equal(activeTab("welcome"), null);
 });
 
 test("isTabScreen distinguishes tabs from overlays", () => {
   assert.ok(isTabScreen("library"));
+  assert.ok(isTabScreen("downloads"));
   assert.equal(isTabScreen("game"), false);
 });
 
-test("library badge counts active transfers, caps at 9+, hides at zero", () => {
-  assert.equal(libraryBadge(0), null);
-  assert.equal(libraryBadge(-2), null);
-  assert.equal(libraryBadge(NaN), null);
-  assert.equal(libraryBadge(3), "3");
-  assert.equal(libraryBadge(12), "9+");
+test("the downloads badge counts active transfers, caps at 9+, hides at zero", () => {
+  assert.equal(downloadsBadge(0), null);
+  assert.equal(downloadsBadge(-2), null);
+  assert.equal(downloadsBadge(NaN), null);
+  assert.equal(downloadsBadge(3), "3");
+  assert.equal(downloadsBadge(12), "9+");
 });
 test("scrolling down collapses the floating pill, near-top expands it", () => {
   assert.equal(navCollapsed(false, NAV_COLLAPSE_AT + 1), true);

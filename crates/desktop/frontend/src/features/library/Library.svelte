@@ -32,7 +32,7 @@
     installKey,
   } from "./installed.svelte.js";
 
-  let { onOpenGame, onDownloads, libraryFolder } = $props();
+  let { onOpenGame, libraryFolder } = $props();
 
   let jobs = $derived(Array.from(downloads.values()));
   let active = $derived(jobs.filter(isActive));
@@ -145,9 +145,6 @@
       </Button>
       <Button variant="ghost" onclick={importFromSteam} disabled={steamImport.busy}>
         {steamImport.busy ? "Scanning Steam…" : "Import from Steam"}
-      </Button>
-      <Button variant="ghost" onclick={onDownloads}>
-        <Icon name="download" size={15} /> Downloads
       </Button>
     </div>
   </header>

@@ -4,7 +4,6 @@
   import { bytes } from "../../lib/format.js";
   import { downloads, downloadGame, cancelGame, isActive, formatSpeed } from "../../lib/downloads.svelte.js";
 
-  let { onBack } = $props();
   let jobs = $derived(Array.from(downloads.values()).reverse());
   let active = $derived(jobs.filter(isActive));
   let recent = $derived(jobs.filter((job) => !isActive(job)));
@@ -46,7 +45,6 @@
         {/if}
       </p>
     </div>
-    <Button variant="ghost" onclick={onBack}>Back</Button>
   </header>
 
   {#if active.length}
