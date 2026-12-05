@@ -195,6 +195,103 @@ pub fn add_folder(folder: &Path, title: &str) -> Result<Installed> {
     Ok(rec)
 }
 
+/// The in-progress marker `download/destination.rs` writes inside a game
+/// folder while bytes are still arriving.
+const PARTIAL: &str = ".reka.part";
+
+/// Uninstall a game by deleting its folder. Guards so a wrong path can never
+/// wipe a folder the user cares about:
+///   * The folder must be a real directory of its own, never a symlink or a
+///     file, and never a hidden or root-level path.
+///   * It must look like a game: a sidecar, a plausible exe, or a direct
+///     child of `{library}/Downloads` (a saved archive has none of the first
+///     two until extraction writes the sidecar).
+///   * A download must not be writing into it right now.
+///
+/// `library` is the configured library root; `None` skips the container and
+/// root checks because nothing proves a root exists.
+pub fn uninstall(folder: &Path, library: Option<&Path>) -> Result<()> {
+    let meta = std::fs::symlink_metadata(folder).map_err(|e| {
+        Error::new(Code::Io, "Could not read the game folder.").with_detail(e.to_string())
+    })?;
+    if meta.file_type().is_symlink() {
+        let mut error = Error::new(
+            Code::InvalidInput,
+            "Reka will not delete a link to a folder.",
+        );
+        error.action = "Delete the game folder it points at instead.".into();
+        return Err(error);
+    }
+    if !meta.is_dir() {
+        return Err(Error::new(
+            Code::InvalidInput,
+            "Reka only deletes whole game folders.",
+        ));
+    }
+    let Some(name) = folder.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return Err(Error::new(
+            Code::InvalidInput,
+            "That is a drive root, not a game folder.",
+        ));
+    };
+    if name.starts_with('.') {
+        return Err(Error::new(
+            Code::InvalidInput,
+            "Reka will not delete an internal folder.",
+        ));
+    }
+    if library == Some(folder) {
+        return Err(Error::new(
+            Code::InvalidInput,
+            "Reka will not delete the library folder itself.",
+        ));
+    }
+    let container = library.map(|l| l.join(DOWNLOADS_CONTAINER));
+    if container.as_deref() == Some(folder) {
+        return Err(Error::new(
+            Code::InvalidInput,
+            "Reka will not delete the Downloads container.",
+        ));
+    }
+    let in_container = container.as_deref() == folder.parent();
+    let game_like = folder.join(SIDECAR).is_file()
+        || launch::find_exes(folder)
+            .map(|exes| !exes.is_empty())
+            .unwrap_or(false);
+    if !in_container && !game_like {
+        let mut error = Error::new(
+            Code::InvalidInput,
+            "That folder does not look like an installed game.",
+        );
+        error.action = "Pick the game's own folder inside the library.".into();
+        return Err(error);
+    }
+    if std::fs::read_dir(folder)
+        .map(|entries| {
+            entries
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().ends_with(PARTIAL))
+        })
+        .unwrap_or(false)
+    {
+        let mut error = Error::new(Code::InvalidInput, "This game is still downloading.");
+        error.action = "Cancel the download on the Downloads page first.".into();
+        return Err(error);
+    }
+    std::fs::remove_dir_all(folder).map_err(|e| {
+        let mut error =
+            Error::new(Code::Io, "Could not delete the game folder.").with_detail(e.to_string());
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            error.message = "The game folder is busy.".into();
+            error.action = "Close the game and try again. Windows keeps files locked while a \
+                            program is reading them."
+                .into();
+        }
+        error
+    })?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,6 +412,104 @@ mod tests {
         let err = scan_root(Path::new("/no/such/root/reka-test")).unwrap_err();
         assert_eq!(err.code, Code::Io);
         assert!(!err.detail.is_empty());
+    }
+
+    #[test]
+    fn uninstall_deletes_a_game_folder_and_every_file_in_it() {
+        let root = tmp("uninstall-ok");
+        let game = root.join("Done Game");
+        std::fs::create_dir_all(game.join("bin")).unwrap();
+        std::fs::write(game.join("bin").join("Game.exe"), b"x").unwrap();
+        std::fs::write(game.join(SIDECAR), b"{}").unwrap();
+        uninstall(&game, None).unwrap();
+        assert!(!game.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn uninstall_refuses_a_plain_folder_that_is_not_a_game() {
+        let root = tmp("uninstall-plain");
+        let docs = root.join("Taxes");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::write(docs.join("2025.pdf"), b"x").unwrap();
+        let err = uninstall(&docs, None).unwrap_err();
+        assert_eq!(err.code, Code::InvalidInput);
+        assert!(docs.exists(), "a refused folder must survive");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn uninstall_takes_an_archive_folder_inside_the_downloads_container() {
+        // A saved-but-unextracted download has no sidecar and no exe: only
+        // its place under {library}/Downloads marks it as ours to delete.
+        let root = tmp("uninstall-container");
+        let game = root.join(DOWNLOADS_CONTAINER).join("Archive Game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("game.zip"), b"pk").unwrap();
+        uninstall(&game, Some(&root)).unwrap();
+        assert!(!game.exists());
+        assert!(root.join(DOWNLOADS_CONTAINER).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn uninstall_never_deletes_the_library_root_or_the_container() {
+        let root = tmp("uninstall-roots");
+        std::fs::create_dir_all(root.join(DOWNLOADS_CONTAINER)).unwrap();
+        std::fs::write(root.join("game.exe"), b"x").unwrap(); // would look game-like
+        let err = uninstall(&root, Some(&root)).unwrap_err();
+        assert_eq!(err.code, Code::InvalidInput);
+        let container = root.join(DOWNLOADS_CONTAINER);
+        let err = uninstall(&container, Some(&root)).unwrap_err();
+        assert_eq!(err.code, Code::InvalidInput);
+        assert!(root.exists() && container.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn uninstall_refuses_a_folder_with_a_partial_file() {
+        let root = tmp("uninstall-live");
+        let game = root.join("Live Game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("Game.exe"), b"x").unwrap();
+        std::fs::write(game.join(PARTIAL), b"half").unwrap();
+        let err = uninstall(&game, None).unwrap_err();
+        assert_eq!(err.code, Code::InvalidInput);
+        assert!(err.action.contains("Cancel the download"), "{}", err.action);
+        assert!(game.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uninstall_refuses_a_symlink_and_keeps_what_it_targets() {
+        let root = tmp("uninstall-symlink");
+        let real = root.join("Real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("Game.exe"), b"x").unwrap();
+        let link = root.join("Link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let err = uninstall(&link, None).unwrap_err();
+        assert_eq!(err.code, Code::InvalidInput);
+        assert!(real.exists(), "the link target must survive");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn uninstall_refuses_a_file_and_a_hidden_folder() {
+        let root = tmp("uninstall-shapes");
+        let file = root.join("not-a-folder");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(uninstall(&file, None).unwrap_err().code, Code::InvalidInput);
+        let hidden = root.join(".reka");
+        std::fs::create_dir_all(&hidden).unwrap();
+        std::fs::write(hidden.join("Game.exe"), b"x").unwrap();
+        assert_eq!(
+            uninstall(&hidden, None).unwrap_err().code,
+            Code::InvalidInput
+        );
+        assert!(hidden.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { downloadGame, downloads, jobKey } from "../src/lib/downloads.svelte.js";
+import { downloadGame, downloads, jobKey, removeSavedAt } from "../src/lib/downloads.svelte.js";
 
 test("a game download shares its state with the Downloads page", async () => {
   const id = "fixture-game";
@@ -272,4 +272,20 @@ test("saveHistory and loadHistory round-trip steamAppId and reject a hostile one
   assert.equal(loaded[0].steamAppId, 99);
   assert.equal(loaded[1].steamAppId, null, "a non-number appId is dropped, not trusted");
   assert.equal(loaded[2].steamAppId, null, "an old row without the field reads as null");
+});
+
+test("removeSavedAt drops the saved job for a deleted folder only", () => {
+  const folder = "/library/Downloads/Uninstalled";
+  downloads.set("gone", { key: "gone", id: "gone", title: "Gone", state: "saved", path: folder });
+  downloads.set("other", { key: "other", id: "other", title: "Other", state: "saved", path: "/library/Downloads/Other" });
+  downloads.set("live", { key: "live", id: "live", title: "Live", state: "running", path: folder });
+
+  assert.equal(removeSavedAt(folder), 1, "only the saved job for that folder goes");
+  assert.equal(downloads.has("gone"), false);
+  assert.equal(downloads.has("other"), true, "another game's job is untouched");
+  assert.equal(downloads.has("live"), true, "a running download is never removed here");
+
+  downloads.delete("other");
+  downloads.delete("live");
+  assert.equal(removeSavedAt("/never/there"), 0, "removing nothing reports 0");
 });

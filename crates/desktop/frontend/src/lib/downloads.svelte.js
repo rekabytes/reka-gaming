@@ -185,6 +185,21 @@ export async function downloadGame({ id, title, folder, steamAppId = null }) {
   }
 }
 
+/// Drop the saved-download job for one folder after an uninstall, so the
+/// Library stops listing it and the history never offers a dead path.
+/// Cancelling or retrying is never needed here: the files are gone.
+export function removeSavedAt(path) {
+  let removed = 0;
+  for (const [key, job] of downloads) {
+    if (job.state === "saved" && job.path === path) {
+      downloads.delete(key);
+      removed += 1;
+    }
+  }
+  if (removed) saveHistory(Array.from(downloads.values()));
+  return removed;
+}
+
 /// Ask the worker to stop a running download. Resolves true when the transfer
 /// was live and got the stop signal; the job then settles into "cancelled"
 /// once the command rejects. Cancelling nothing is a no-op, not an error.

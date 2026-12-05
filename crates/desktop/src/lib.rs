@@ -253,6 +253,21 @@ async fn import_folder(
     .await
 }
 
+/// Delete one installed game folder from disk (Library uninstall).
+/// Resolves true on success: the IPC contract needs a value, `Ok(())`
+/// arrives as null and the boundary reports a broken response.
+#[tauri::command]
+async fn uninstall_game(folder: String, library: Option<String>) -> Result<bool, Error> {
+    off_runtime("uninstall", move || {
+        reka_backend::installed::uninstall(
+            std::path::Path::new(&folder),
+            library.as_deref().map(std::path::Path::new),
+        )?;
+        Ok(true)
+    })
+    .await
+}
+
 /// Ask Steam (not Reka) to launch one of its own games. The URI is
 /// re-validated against the rungameid shape here, at the command boundary,
 /// regardless of what reached the frontend.
@@ -434,6 +449,7 @@ pub fn run() {
             scan_game,
             scan_library,
             import_folder,
+            uninstall_game,
             import_steam,
             play_steam_uri,
             engine_status,

@@ -3,12 +3,13 @@
   // Play. Art comes from the shared cover queue; a skeleton holds the space
   // only if the art is slow.
   import Button from "../../lib/ui/Button.svelte";
+  import Icon from "../../lib/ui/Icon.svelte";
   import Skeleton from "../../lib/ui/Skeleton.svelte";
   import Delayed from "../../lib/ui/Delayed.svelte";
   import { useCover } from "../../lib/covers.svelte.js";
   import { sourceLabel } from "./library.js";
 
-  let { item, busy = false, onPlay, onOpen = null } = $props();
+  let { item, busy = false, onPlay, onOpen = null, onUninstall = null } = $props();
 
   // Steam's own composition: a logo-free backdrop plus a transparent logo over it.
   const art = useCover(() => ({ appId: item.appId, kind: "hero", title: item.title }));
@@ -41,6 +42,11 @@
         {busy ? "Starting…" : "Play"}
       </Button>
       {#if onOpen}<Button variant="ghost" onclick={onOpen}>Game page</Button>{/if}
+      {#if onUninstall}
+        <Button variant="ghost" onclick={onUninstall} disabled={busy} title="Delete this game's folder from this PC">
+          <Icon name="trash-2" size={14} /> Uninstall
+        </Button>
+      {/if}
     </div>
   </div>
 </section>

@@ -67,6 +67,21 @@ export async function importFolder(folder, title = "") {
   }
 }
 
+/**
+ * Delete one game folder from disk. On success the record leaves the store
+ * so the card disappears without a rescan. Rejects with an AppError; the
+ * caller shows it and keeps the card.
+ */
+export async function uninstallGame(folder, library = "") {
+  try {
+    await invoke("uninstall_game", { folder, library: library || null });
+    installed.delete(folder);
+    return true;
+  } catch (thrown) {
+    throw report(toAppError(thrown, "uninstall_game"), "uninstall_game");
+  }
+}
+
 /** SteamGame payloads normalized into installed-shaped entries. */
 export function steamEntry(g) {
   if (!g || typeof g.folder !== "string" || typeof g.appId !== "number") return null;

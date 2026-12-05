@@ -16,11 +16,12 @@
   import ErrorNote from "../../lib/ui/ErrorNote.svelte";
   import StatusLine from "../../lib/ui/StatusLine.svelte";
   import SteamNotRunningDialog from "./SteamNotRunningDialog.svelte";
+  import UninstallDialog from "./UninstallDialog.svelte";
   import LibraryBanner from "./LibraryBanner.svelte";
   import LibraryCard from "./LibraryCard.svelte";
   import { libraryItems, featured } from "./library.js";
   import { pickFolder } from "../../lib/folderPicker.js";
-  import { downloads, isActive } from "../../lib/downloads.svelte.js";
+  import { downloads, isActive, removeSavedAt } from "../../lib/downloads.svelte.js";
   import { playGame, steamDialogFor } from "./play.svelte.js";
   import {
     installed,
@@ -30,6 +31,7 @@
     playSteamGame,
     isSteamOwned,
     installKey,
+    uninstallGame,
   } from "./installed.svelte.js";
 
   let { onOpenGame, libraryFolder } = $props();
@@ -57,6 +59,19 @@
   let playState = $state({});
   // The dialog replaces the error note for one code; only one can be open.
   let steamDialog = $state(null);
+  // Uninstall confirmation: the game picked, plus its in-flight state.
+  let uninstallTarget = $state(null);
+  let uninstallState = $state({ busy: false, error: null });
+
+  // Only folders Reka or the user put in the library can be deleted, and not
+  // while their download is still running. Steam installs get uninstalled in
+  // Steam itself, which keeps its manifest correct.
+  function canUninstall(item) {
+    if (item.source === "steam" || !item.folder) return false;
+    return !jobs.some(
+      (j) => isActive(j) && (j.id === item.catalogId || j.path === item.folder),
+    );
+  }
 
   async function rescan() {
     if (!libraryFolder) return;
@@ -121,6 +136,36 @@
   function openPage(item) {
     return item.catalogId ? () => onOpenGame?.({ id: item.catalogId, title: item.title }) : null;
   }
+
+  function askUninstall(item) {
+    uninstallTarget = item;
+    uninstallState = { busy: false, error: null };
+  }
+
+  function closeUninstall() {
+    // A delete cannot be interrupted once it started; keep the dialog up so
+    // the outcome is seen.
+    if (!uninstallState.busy) uninstallTarget = null;
+  }
+
+  async function confirmUninstall() {
+    const item = uninstallTarget;
+    if (!item || uninstallState.busy) return;
+    uninstallState = { busy: true, error: null };
+    try {
+      await uninstallGame(item.folder, libraryFolder || "");
+      // The saved-download job points at a folder that no longer exists.
+      removeSavedAt(item.folder);
+      uninstallTarget = null;
+      uninstallState = { busy: false, error: null };
+    } catch (error) {
+      uninstallState = { busy: false, error };
+    }
+  }
+
+  function uninstallFor(item) {
+    return canUninstall(item) ? () => askUninstall(item) : null;
+  }
 </script>
 
 <div class="page">
@@ -169,6 +214,7 @@
       busy={playState[hero.key]?.busy}
       onPlay={() => startPlay(hero)}
       onOpen={openPage(hero)}
+      onUninstall={uninstallFor(hero)}
     />
     {#if playState[hero.key]?.launched}
       <StatusLine tone="good">{hero.source === "steam" ? "Steam is launching it." : "Game started. Have fun."}</StatusLine>
@@ -199,6 +245,7 @@
             status={playState[item.key]}
             onPlay={() => startPlay(item)}
             onOpen={openPage(item)}
+            onUninstall={uninstallFor(item)}
           />
         {/each}
       </div>
@@ -231,6 +278,16 @@
 
   {#if steamDialog}
     <SteamNotRunningDialog error={steamDialog.error} onClose={() => (steamDialog = null)} />
+  {/if}
+
+  {#if uninstallTarget}
+    <UninstallDialog
+      item={uninstallTarget}
+      busy={uninstallState.busy}
+      error={uninstallState.error}
+      onConfirm={confirmUninstall}
+      onClose={closeUninstall}
+    />
   {/if}
 </div>
 

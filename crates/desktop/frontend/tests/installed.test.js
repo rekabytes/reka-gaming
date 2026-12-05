@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SvelteMap } from "svelte/reactivity";
-import { mergeScans, steamEntry, isSteamOwned } from "../src/features/library/installed.svelte.js";
+import { mergeScans, steamEntry, isSteamOwned, installed, uninstallGame } from "../src/features/library/installed.svelte.js";
 
 const entry = (folder, source = "manual", extra = {}) => ({
   title: folder,
@@ -60,4 +60,36 @@ test("a rescan that learns a real appId takes the new one", () => {
   const store = new SvelteMap([["/g", entry("/g", "reka", { steamAppId: 1 })]]);
   mergeScans(store, [entry("/g", "reka", { steamAppId: 2 })]);
   assert.equal(store.get("/g").steamAppId, 2);
+});
+
+test("uninstallGame calls the command and removes the record on success", async () => {
+  const seen = [];
+  installed.set("/library/Downloads/Done", entry("/library/Downloads/Done", "reka"));
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke(command, args) {
+        seen.push({ command, args });
+        return true;
+      },
+    },
+  };
+  const ok = await uninstallGame("/library/Downloads/Done", "/library");
+  assert.equal(ok, true);
+  assert.equal(seen[0].command, "uninstall_game");
+  assert.deepEqual(seen[0].args, { folder: "/library/Downloads/Done", library: "/library" });
+  assert.equal(installed.has("/library/Downloads/Done"), false, "the card leaves the store");
+});
+
+test("a failed uninstall keeps the record so the card stays", async () => {
+  installed.set("/busy/Game", entry("/busy/Game", "manual"));
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      async invoke() {
+        throw { code: "io", message: "The game folder is busy.", action: "Close the game." };
+      },
+    },
+  };
+  await assert.rejects(() => uninstallGame("/busy/Game", ""));
+  assert.equal(installed.has("/busy/Game"), true, "a refused delete must not hide the card");
+  installed.delete("/busy/Game");
 });

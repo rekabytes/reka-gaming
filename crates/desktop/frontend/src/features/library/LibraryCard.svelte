@@ -3,6 +3,7 @@
   // and Play. The art loads through the shared cover queue.
   import Button from "../../lib/ui/Button.svelte";
   import Badge from "../../lib/ui/Badge.svelte";
+  import Icon from "../../lib/ui/Icon.svelte";
   import Skeleton from "../../lib/ui/Skeleton.svelte";
   import Delayed from "../../lib/ui/Delayed.svelte";
   import StatusLine from "../../lib/ui/StatusLine.svelte";
@@ -11,7 +12,7 @@
   import { initials as initialsOf } from "../../lib/format.js";
   import { sourceLabel } from "./library.js";
 
-  let { item, status = {}, onPlay, onOpen = null } = $props();
+  let { item, status = {}, onPlay, onOpen = null, onUninstall = null } = $props();
 
   const cover = useCover(() => ({
     appId: item.appId,
@@ -49,6 +50,16 @@
       <Button onclick={onPlay} disabled={status.busy}>{status.busy ? "Starting…" : "Play"}</Button>
     {/if}
     {#if onOpen}<Button variant="ghost" onclick={onOpen}>Game page</Button>{/if}
+    {#if onUninstall}
+      <Button
+        variant="ghost"
+        onclick={onUninstall}
+        disabled={status.busy}
+        title="Delete this game's folder from this PC"
+      >
+        <Icon name="trash-2" size={14} /> Uninstall
+      </Button>
+    {/if}
   </div>
 
   {#if status.launched || status.error}
