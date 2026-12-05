@@ -1,4 +1,4 @@
-//! Auto-extraction for finished downloads: zip and rar, in-process.
+//! Auto-extraction for finished downloads: zip, rar and 7z, in-process.
 //!
 //! Entry handling follows Ascendara's downloader
 //! (`binaries/AscendaraDownloader/src/util.rs` `clean_member_name` and
@@ -10,8 +10,8 @@
 //!   * Nothing is written through a symlink or reparse point in the folder.
 //!   * Folders, links, RAR parts continued from an earlier volume, `.url`
 //!     shortcuts and `_CommonRedist` are skipped.
-//!   * RAR archives open with SteamRIP's password, `steamrip.com`.
-//!   * Each extracted RAR file must be its stated size.
+//!   * RAR and 7z archives open with SteamRIP's password, `steamrip.com`.
+//!   * Each extracted RAR or 7z file must be its stated size.
 //!
 //! Rules that keep the user's data safe:
 //!   * The archive is deleted only after EVERY entry extracted successfully.
@@ -37,6 +37,7 @@ pub struct ExtractProgress {
 pub enum Kind {
     Zip,
     Rar,
+    SevenZ,
 }
 
 /// Sniff magic bytes, not the extension: providers rename files freely.
@@ -53,11 +54,15 @@ fn sniff_bytes(head: &[u8]) -> Option<Kind> {
     if head.starts_with(b"Rar!\x1a\x07") {
         return Some(Kind::Rar);
     }
+    if head.starts_with(b"7z\xbc\xaf\x27\x1c") {
+        return Some(Kind::SevenZ);
+    }
     None
 }
 
 /// The password SteamRIP puts on its archives. Ascendara opens every RAR
-/// with it; an archive without a password ignores it.
+/// with it; an archive without a password ignores it. Reka does the same for
+/// 7z.
 pub const PASSWORD: &str = "steamrip.com";
 
 const RESERVED: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
@@ -146,6 +151,15 @@ fn rar_link(attributes: u32) -> bool {
     attributes & 0x8000 == 0 && attributes & 0x400 != 0
 }
 
+/// 7z keeps Windows attributes in the low 16 bits. When bit 0x8000 is set,
+/// the high 16 bits carry a Unix mode. A reparse point or a Unix symlink is a
+/// link either way.
+fn seven_z_link(attributes: u32) -> bool {
+    let reparse_point = attributes & 0x400 != 0;
+    let unix_link = attributes & 0x8000 != 0 && (attributes >> 16) & 0xF000 == 0xA000;
+    reparse_point || unix_link
+}
+
 fn unsafe_name(archive: &Path, name: &str) -> Error {
     archive_error(
         "The archive contains an unsafe path and was not extracted.",
@@ -194,8 +208,11 @@ pub fn extract_and_remove(
     progress: impl Fn(ExtractProgress),
 ) -> Result<u64> {
     let kind = sniff(archive).ok_or_else(|| {
-        let mut error = Error::new(Code::InvalidInput, "This file is not a zip or rar archive.")
-            .with_detail(archive.display().to_string());
+        let mut error = Error::new(
+            Code::InvalidInput,
+            "This file is not a zip, rar or 7z archive.",
+        )
+        .with_detail(archive.display().to_string());
         error.action = "The file was kept. Open it manually to inspect it.".into();
         error
     })?;
@@ -204,6 +221,7 @@ pub fn extract_and_remove(
     let written = match kind {
         Kind::Zip => extract_zip(archive, dest, cancel, &progress)?,
         Kind::Rar => extract_rar(archive, dest, cancel, &progress)?,
+        Kind::SevenZ => extract_7z(archive, dest, cancel, &progress)?,
     };
     // Only now is it safe to remove the archive.
     fs::remove_file(archive).map_err(|e| {
@@ -364,6 +382,98 @@ fn extract_rar(
     Ok(written)
 }
 
+fn extract_7z(
+    archive: &Path,
+    dest: &Path,
+    cancel: &AtomicBool,
+    progress: &impl Fn(ExtractProgress),
+) -> Result<u64> {
+    let mut reader =
+        sevenz_rust2::ArchiveReader::open(archive, sevenz_rust2::Password::from(PASSWORD))
+            .map_err(|e| archive_error("The 7z archive could not be opened.", archive, e))?;
+    let total = reader.archive().files.len() as u64;
+    let mut written = 0u64;
+    let mut done = 0u64;
+    // The reader's callback can only return its own error type, so a Reka
+    // error raised inside it waits here and replaces the reader's on the way out.
+    let mut failure: Option<Error> = None;
+    let mut stop = |error: Error| {
+        failure = Some(error);
+        sevenz_rust2::Error::Other("stopped by Reka".into())
+    };
+    let outcome = reader.for_each_entries(|entry, data| {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(stop(cancelled_extract(archive)));
+        }
+        done += 1;
+        progress(ExtractProgress {
+            done: done.min(total),
+            total,
+        });
+        let name = entry.name().replace('\\', "/");
+        if entry.is_directory()
+            || entry.is_anti_item()
+            || !wanted_member(&name)
+            || seven_z_link(entry.windows_attributes())
+        {
+            // Returning true still reads past the skipped bytes, which a solid
+            // archive needs before it can reach the next entry.
+            return Ok(true);
+        }
+        let clean = match clean_member_name(&name) {
+            Some(clean) => clean,
+            None => return Err(stop(unsafe_name(archive, &name))),
+        };
+        let target = match member_path(dest, &clean, archive) {
+            Ok(target) => target,
+            Err(error) => return Err(stop(error)),
+        };
+        if let Some(parent) = target.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                return Err(stop(archive_error(
+                    "Could not create a folder from the archive.",
+                    parent,
+                    e,
+                )));
+            }
+        }
+        let mut out = match File::create(&target) {
+            Ok(out) => out,
+            Err(e) => {
+                return Err(stop(archive_error(
+                    "Could not write an extracted file.",
+                    &target,
+                    e,
+                )))
+            }
+        };
+        let copied = match io::copy(data, &mut out) {
+            Ok(copied) => copied,
+            Err(e) => {
+                return Err(stop(archive_error(
+                    "An entry stopped while extracting.",
+                    &target,
+                    e,
+                )))
+            }
+        };
+        if copied != entry.size() {
+            return Err(stop(archive_error(
+                "An extracted file is the wrong size. The archive may be damaged.",
+                &target,
+                format!("expected {} bytes, wrote {copied}", entry.size()),
+            )));
+        }
+        written += 1;
+        Ok(true)
+    });
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    outcome.map_err(|e| archive_error("A 7z entry could not be extracted.", archive, e))?;
+    Ok(written)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,9 +541,120 @@ mod tests {
         }
     }
 
+    fn make_7z(path: &Path, entries: &[(&str, &[u8])]) {
+        let mut w = sevenz_rust2::ArchiveWriter::create(path).unwrap();
+        for (name, data) in entries {
+            w.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file(name), Some(*data))
+                .unwrap();
+        }
+        w.finish().unwrap();
+    }
+
+    #[test]
+    fn a_7z_extracts_into_folders_then_the_archive_is_deleted() {
+        let dir = tmp_dir("7z-ok");
+        let archive = dir.join("game.7z");
+        make_7z(
+            &archive,
+            &[
+                ("Game/bin/game.exe", b"exe"),
+                ("Game\\data\\a.pak", b"pak"),
+                ("Game/_CommonRedist/vc_redist.x64.exe", b"redist"),
+                ("Game/Visit website.url", b"url"),
+            ],
+        );
+        let dest = dir.join("out");
+        let last = std::cell::Cell::new(ExtractProgress { done: 0, total: 0 });
+        let written = extract_and_remove(&archive, &dest, &never(), |p| last.set(p)).unwrap();
+        assert_eq!(written, 2, "the redist folder and the shortcut are skipped");
+        assert_eq!(last.get().done, 4);
+        assert_eq!(last.get().total, 4);
+        assert_eq!(fs::read(dest.join("Game/bin/game.exe")).unwrap(), b"exe");
+        assert_eq!(fs::read(dest.join("Game/data/a.pak")).unwrap(), b"pak");
+        assert!(!dest.join("Game/_CommonRedist").exists());
+        assert!(!dest.join("Game/Visit website.url").exists());
+        assert!(!archive.exists(), "archive must be deleted after success");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_7z_locked_with_the_steamrip_password_opens() {
+        let dir = tmp_dir("7z-password");
+        let src = dir.join("src");
+        fs::create_dir_all(src.join("Game")).unwrap();
+        fs::write(src.join("Game").join("game.exe"), b"locked exe").unwrap();
+        let archive = dir.join("game.7z");
+        sevenz_rust2::compress_to_path_encrypted(&src, &archive, PASSWORD.into()).unwrap();
+        // Without the password the contents must not be readable, or this
+        // test would pass on an archive that was never locked.
+        let unlocked = sevenz_rust2::ArchiveReader::open(&archive, sevenz_rust2::Password::empty())
+            .and_then(|mut r| {
+                r.for_each_entries(|_, data| {
+                    io::copy(data, &mut io::sink())
+                        .map(|_| true)
+                        .map_err(Into::into)
+                })
+            });
+        assert!(unlocked.is_err(), "the fixture must be encrypted");
+        let dest = dir.join("out");
+        extract_and_remove(&archive, &dest, &never(), |_| {}).unwrap();
+        let exe = fs::read_dir(&dest)
+            .unwrap()
+            .flatten()
+            .flat_map(|e| fs::read_dir(e.path()).into_iter().flatten().flatten())
+            .find(|e| e.file_name() == "game.exe")
+            .map(|e| fs::read(e.path()).unwrap());
+        assert_eq!(exe.as_deref(), Some(&b"locked exe"[..]));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_traversal_7z_is_refused_and_the_archive_is_kept() {
+        let dir = tmp_dir("7z-evil");
+        let archive = dir.join("evil.7z");
+        make_7z(&archive, &[("../escape.txt", b"bad")]);
+        let dest = dir.join("out");
+        let err = extract_and_remove(&archive, &dest, &never(), |_| {}).unwrap_err();
+        assert_eq!(err.code, Code::Io);
+        assert!(err.message.contains("unsafe path"), "{}", err.message);
+        assert!(archive.exists(), "archive must survive a failed extraction");
+        assert!(
+            !dir.join("escape.txt").exists(),
+            "nothing may escape the folder"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cancelled_7z_keeps_the_archive() {
+        let dir = tmp_dir("7z-cancel");
+        let archive = dir.join("game.7z");
+        make_7z(&archive, &[("Game/data.bin", b"hello")]);
+        let cancel = std::sync::atomic::AtomicBool::new(true);
+        let err = extract_and_remove(&archive, &dir.join("out"), &cancel, |_| {}).unwrap_err();
+        assert_eq!(err.code, Code::Cancelled);
+        assert!(archive.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seven_z_links_are_recognised() {
+        assert!(seven_z_link(0x400), "Windows reparse point");
+        assert!(seven_z_link(0x8000 | (0o120777 << 16)), "Unix symlink");
+        assert!(!seven_z_link(0x20), "plain archive bit");
+        assert!(
+            !seven_z_link(0x8000 | (0o100644 << 16)),
+            "Unix regular file"
+        );
+    }
+
     #[test]
     fn sniff_uses_magic_bytes_not_extension() {
         assert_eq!(sniff_bytes(b"PK\x03\x04rest"), Some(Kind::Zip));
+        assert_eq!(
+            sniff_bytes(b"7z\xbc\xaf\x27\x1c\x00\x04"),
+            Some(Kind::SevenZ)
+        );
         assert_eq!(sniff_bytes(b"Rar!\x1a\x07\x01\x00"), Some(Kind::Rar));
         assert_eq!(sniff_bytes(b"Rar!\x1a\x07\x00"), Some(Kind::Rar));
         assert_eq!(sniff_bytes(b"not an archive"), None);

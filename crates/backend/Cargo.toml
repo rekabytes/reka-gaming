@@ -10,6 +10,7 @@ reka-db = { workspace = true }
 ureq = { workspace = true }
 serde_json = { workspace = true }
 zip = { workspace = true }
+sevenz-rust2 = { workspace = true }
 url = { workspace = true }
 percent-encoding = { workspace = true }
 unrar = "0.5.8"
@@ -21,3 +22,5 @@ libc = "0.2"
 
 [dev-dependencies]
 serde_json = { workspace = true }
+# The encoder builds 7z fixtures for the extract tests; the app only decodes.
+sevenz-rust2 = { workspace = true, features = ["compress", "util"] }

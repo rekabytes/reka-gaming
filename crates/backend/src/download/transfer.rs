@@ -319,6 +319,65 @@ mod tests {
     }
 
     #[test]
+    fn a_real_7z_download_extracts_so_the_library_can_play_it() {
+        // A 7z used to be saved as-is with extracted:false, which hid Play in
+        // the Library. Serve a genuine one and require the same outcome as zip.
+        let scratch = std::env::temp_dir().join(format!("reka-7z-src-{}.7z", std::process::id()));
+        {
+            let mut w = sevenz_rust2::ArchiveWriter::create(&scratch).unwrap();
+            w.push_archive_entry(
+                sevenz_rust2::ArchiveEntry::new_file("game/game.exe"),
+                Some(&b"seven zip game"[..]),
+            )
+            .unwrap();
+            w.finish().unwrap();
+        }
+        let body = fs::read(&scratch).unwrap();
+        fs::remove_file(&scratch).unwrap();
+        let mut full = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-7z-compressed\r\nContent-Length: {}\r\nContent-Disposition: attachment; filename=game.7z\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        full.extend_from_slice(&body);
+        let full: &'static [u8] = Box::leak(full.into_boxed_slice());
+
+        let library = std::env::temp_dir().join(format!("reka-7z-flow-{}", std::process::id()));
+        fs::create_dir_all(&library).unwrap();
+        let source = Source::parse("https://pixeldrain.com/u/fixture").unwrap();
+        let url = url::Url::parse("http://127.0.0.1/api/file/fixture").unwrap();
+        let agent = ureq::Agent::with_parts(
+            ureq::Agent::config_builder()
+                .proxy(None)
+                .max_redirects(0)
+                .build(),
+            Fixture(full),
+            DefaultResolver::default(),
+        );
+        let receipt = transfer(
+            &agent,
+            &source,
+            url,
+            None,
+            &library,
+            "Seven Flow",
+            never(),
+            |_| {},
+        )
+        .unwrap();
+        assert!(receipt.extracted, "a 7z must count as installed");
+        assert_eq!(
+            fs::read(receipt.path.join("game").join("game.exe")).unwrap(),
+            b"seven zip game"
+        );
+        assert!(
+            !receipt.path.join("game.7z").exists(),
+            "archive must be deleted"
+        );
+        fs::remove_dir_all(library).unwrap();
+    }
+
+    #[test]
     fn a_real_zip_download_extracts_and_removes_the_archive() {
         // Build a genuine zip in memory, serve it through the fixture transport,
         // and check the receipt points at the extracted folder, archive gone.
