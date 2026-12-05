@@ -20,7 +20,7 @@ file lists the rules, traps and steps an agent needs.
 | `crates/backend/src/download/filename.rs` | `disposition_name`, `filename_from_url`, `safe_filename`. Names a download may take on disk. |
 | `crates/backend/src/download/transfer.rs` | `Part`, `fetch_part`, `finish` (transfer: takes the `Destination`, returns a `Receipt`). The read loop, the size ceiling, the page-instead-of-file check, extraction. |
 | `crates/backend/src/download/test_support.rs` | `Fixture`, `never`. The fake ureq transport the download tests share. Test-only. |
-| `crates/backend/src/extract.rs` | zip and rar, `is_later_volume` for split RAR sets. |
+| `crates/backend/src/extract.rs` | zip, rar and 7z (`sevenz-rust2`, pure Rust), `is_later_volume` for split RAR sets. |
 | `crates/desktop/src/provider_window.rs` | Hidden webview fallback, `file_url`. |
 | `crates/desktop/src/lib.rs` | `download_game` passes `provider_window::file_url` as the `browser` closure. |
 

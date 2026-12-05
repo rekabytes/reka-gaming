@@ -136,7 +136,11 @@ and the folder.
 
 ## Extraction
 
-`finish` unpacks every zip and rar file into the game folder.
+`finish` unpacks every zip, rar and 7z file into the game folder. It tells
+them apart by their first bytes, not the file name. Any other file is saved as
+it is and the download is marked not extracted, which leaves the game without
+a Play button in the Library. Before 2026-12-05 that happened to every 7z
+download.
 
 Entry handling copies Ascendara's downloader (`util.rs` `clean_member_name`
 and `member_path`, `archive.rs`). Both `\` and `/` separate folders, because
@@ -146,9 +150,11 @@ unsafe path". A name is still refused when it is absolute, has a drive letter,
 or has a part that is empty, `.` or `..`, ends in a space or a dot, holds a
 control character or `:<>"|?*`, or is a Windows device name such as `CON` or
 `COM1`. Nothing is written through a link inside the game folder. Folders,
-links, `.url` shortcuts and `_CommonRedist` are skipped. RAR archives open
-with SteamRIP's password, `steamrip.com`, and each extracted file must be its
-stated size. For a split RAR
+links, `.url` shortcuts and `_CommonRedist` are skipped. RAR and 7z archives
+open with SteamRIP's password, `steamrip.com`, and each extracted file must be
+its stated size. A 7z split into raw volumes (`game.7z.001`, `game.7z.002`) is
+not handled yet: only the first volume carries the 7z header, so extraction
+fails and the parts stay on disk. For a split RAR
 set such as `game.part1.rar` and `game.part2.rar`, it extracts only the first
 volume, and unrar reads the rest. `extract::is_later_volume` decides which
 volume comes first. Reka deletes the archive parts only after every entry

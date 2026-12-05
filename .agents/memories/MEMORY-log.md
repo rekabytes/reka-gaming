@@ -19,7 +19,7 @@ section in `MEMORY-history.md`, says it changed. Newest at the bottom.
   committed file → extract into the same per-game folder → Receipt{folder,
   extracted:true}. Non-archives keep old behaviour.
 - 7z NOT supported yet (sevenz_rust2 would be the crate); SteamRIP uses rar
-  mostly. Multipart rar not handled yet.
+  mostly. SUPERSEDED 2026-12-05: 7z is supported, see "7z extraction" below. Multipart rar not handled yet.
 - Downloads page: eyebrow header, stat tiles (active/speed/finished), cards
   with accent ring while active, shimmer meter, gradient fill, ETA + percent.
   All colours from app.css tokens.
@@ -916,3 +916,30 @@ get a token from our own API), then handle 1..N files per link.
   50101, loopback 50102-50104 (`account::PORTS`). CI does not run the API
   Postgres integration tests; only release.yml's api-test job does, plus the
   local run with REKA_TEST_DATABASE_URL.
+
+## 7z extraction (2026-12-05)
+
+- Symptom the user saw: a finished download showed only "Game page" in the
+  Library, and the game page only "Download options". No Play anywhere.
+- Cause: `finish` extracts only what `extract::sniff` recognises. 7z was not
+  recognised, so the file was saved as-is with `extracted: false`, and
+  `library.js` makes a download playable only when `extracted` is true.
+- Fix: `Kind::SevenZ` (magic `7z\xbc\xaf\x27\x1c`) and `extract_7z` on
+  `sevenz-rust2` 0.27.0, default features off, `aes256 bzip2 deflate ppmd` on.
+  All pure Rust (libbz2-rs-sys, zlib-rs); the only `cc` in the tree is
+  tauri-build's. Same rules as zip and rar: `clean_member_name`,
+  `member_path`, skip folders, anti-items, links (`seven_z_link`: reparse
+  point 0x400 or a Unix symlink mode in the high 16 bits), `.url` and
+  `_CommonRedist`; SteamRIP password; written size must equal `entry.size()`.
+- The reader's callback can only return a sevenz error, so a Reka error is
+  parked in an `Option` and wins on the way out. Returning `Ok(true)` for a
+  skipped entry is required: a solid archive must read past it.
+- Tests build fixtures with the encoder (`compress`, `util` features, dev
+  only). The password test first proves the fixture is really encrypted.
+  `a_real_7z_download_extracts_so_the_library_can_play_it` fails with the
+  sniff removed, checked by hand.
+- Not handled: raw split 7z (`.7z.001`). Downloads that were saved before this
+  fix stay "Saved"; download them again to extract.
+- Not verified on Windows or on a real SteamRIP 7z. The user's failing
+  download was on another machine, so the file type is inferred from the
+  code, not seen.
