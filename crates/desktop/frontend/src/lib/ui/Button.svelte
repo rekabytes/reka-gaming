@@ -51,6 +51,15 @@
     color: var(--text);
   }
 
+  .btn-danger {
+    background: var(--err);
+    color: var(--bg);
+  }
+
+  .btn-danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--err) 85%, white);
+  }
+
   .btn:disabled {
     opacity: 0.55;
     cursor: default;
