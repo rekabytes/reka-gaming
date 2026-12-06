@@ -297,3 +297,30 @@ renames into staged adds plus unstaged deletes. To compare against HEAD,
 use `git worktree add /tmp/reka-head HEAD` or `git show HEAD:path`, never
 stash.
 
+
+## Do not repeat: `.wcp` is not a container profile (2026-12-06)
+
+The Android plan first assumed Reka could write a `.wcp` file and Winlator
+would import it. Wrong, and the source says so: in Ludashi/WinLite `.wcp`
+is a Wine/Proton component package and `.icp` is an input-controls profile.
+No Winlator-family app imports a container from a file at all — containers
+are `files/rootfs/home/user-{id}/.container` JSON in private app storage,
+shortcuts are `.lnk` inside the container's Desktop dir. Another app cannot
+write either. Any "automatic handoff" plan must go through a fork of the
+runtime (official Winlator, LGPL-2.1) reading our `reka.json` sidecar, or
+stay manual. Full spike notes: `MEMORY-log.md` "Winlator handoff spike",
+`docs/android-plan.md`.
+
+## Decisions
+
+- 2026-12-06. Android gaming is DROPPED, not paused. The plan (repack
+  catalog delivered to a phone, played through Winlator-class translation)
+  died on a hard ceiling: Wine + Box64 cannot run modern AAA. Even the
+  flagship route (DroidDeck ARM64 Proton) stutters or crashes on games
+  like Spider-Man 2 / Miles Morales, and the catalog's big titles are
+  exactly those. Reka's value is repacks; repacks need a Windows layer;
+  the layer is the bottleneck. Research artifacts (QR pairing design,
+  mobile page, Winlator container-format spike) were deleted, not
+  committed; the spike facts remain in `MEMORY-log.md` under "Winlator
+  handoff spike" as history. Do not re-open without a runtime that
+  actually plays the catalog.

@@ -943,3 +943,34 @@ get a token from our own API), then handle 1..N files per link.
 - Not verified on Windows or on a real SteamRIP 7z. The user's failing
   download was on another machine, so the file type is inferred from the
   code, not seen.
+
+## Winlator handoff spike (2026-12-06)
+
+- Researched for the Android plan (`docs/android-plan.md`). Sources read:
+  `brunodev85/winlator` + submodule `brunodev85/winlator-app`, and
+  `StevenMXZ/Winlator-Ludashi` (both cloned to /private/tmp, throwaway).
+- CORRECTION to an earlier assumption: `.wcp` is NOT a container-profile
+  format. In Ludashi it is a Wine/Proton component package
+  (`contents/ContentsManager.java`, downloads from Winlator-Contents
+  releases). `.icp` is an input-controls profile. Neither app can import a
+  container from a file. A plan built on "Reka writes a .wcp, user imports
+  it" was wrong before it was coded.
+- Real container format (official and Ludashi agree): private app storage
+  `files/rootfs/home/user-{id}/` with a `.container` JSON config
+  (`Container.saveData`: name, screenSize, drives, dxwrapper, box64Preset,
+  wineVersion, wincomponents, envVars, ...). Private dir = another app
+  cannot write it. No workaround.
+- Shortcuts are `.lnk` files in the container's Desktop dir
+  (`drive_c/users/user/Desktop`), converted to `.desktop` on load
+  (`MSLink.createDesktopFile`). Also private storage.
+- Consequence for the Android plan: a fully automatic handoff is
+  impossible without touching the runtime. v1 = manual (user maps a drive
+  to a shared Reka folder once; Reka downloads there and shows the exact
+  preset values + exe path). v2 = small LGPL fork of official Winlator
+  that scans a shared folder for our `reka.json` sidecar and creates the
+  container + shortcut itself. The sidecar already exists
+  (`installed::record_download`), so the fork reads our own format.
+- Licenses verified via GitHub API: official winlator LGPL-2.1, Ludashi
+  GPL-3.0, Winlator Bionic (Pipetto-crypto) MIT, GameNative GPL-3.0,
+  WinLite (teldommm) GPL-3.0 and low-trust. LGPL is what makes the v2
+  fork safe for a closed product.
